@@ -1,30 +1,37 @@
+import { ChevronRight, LayoutGrid } from 'lucide-react'
 import { useSoundboardStore } from '../store/soundboard'
 import { folderPath } from '../utils/folders'
 import { useFolderDropTarget } from '../utils/dnd'
 
-/** One breadcrumb segment; also a drop target, so a sound can be dragged straight up to any
- *  ancestor folder (or root) without opening the sidebar. */
 function Crumb({
   folderId,
   label,
-  current
+  current,
+  isRoot = false
 }: {
   folderId: string | null
   label: string
   current: boolean
+  isRoot?: boolean
 }) {
   const selectFolder = useSoundboardStore((s) => s.selectFolder)
   const drop = useFolderDropTarget(folderId)
 
   return (
     <button
+      type="button"
       {...drop.handlers}
       onClick={() => selectFolder(folderId)}
-      className={`rounded px-1 transition-colors hover:text-slate-100 ${
-        drop.over ? 'bg-accent-soft ring-1 ring-accent' : ''
-      } ${current ? 'font-semibold text-slate-100' : 'text-slate-400'}`}
+      className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm transition-colors ${
+        drop.over
+          ? 'bg-accent-soft text-ink-primary ring-1 ring-accent'
+          : current
+            ? 'font-semibold text-ink-primary'
+            : 'text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
+      }`}
     >
-      {label}
+      {isRoot && <LayoutGrid className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.75} />}
+      <span className="max-w-[180px] truncate">{label}</span>
     </button>
   )
 }
@@ -32,18 +39,36 @@ function Crumb({
 export function Breadcrumb() {
   const folders = useSoundboardStore((s) => s.folders)
   const selectedFolderId = useSoundboardStore((s) => s.selectedFolderId)
+  const activeView = useSoundboardStore((s) => s.activeView)
+
+  if (activeView === 'favorites') {
+    return (
+      <div className="flex items-center gap-2">
+        <h2 className="text-sm font-semibold text-ink-primary">Favorites</h2>
+      </div>
+    )
+  }
 
   const path = folderPath(folders, selectedFolderId)
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-6 pt-4 text-sm">
-      <Crumb folderId={null} label="🔊 All Sounds" current={selectedFolderId === null} />
+    <nav aria-label="Folder path" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+      <Crumb
+        folderId={null}
+        label="Soundboard"
+        current={selectedFolderId === null}
+        isRoot
+      />
       {path.map((folder, i) => (
-        <span key={folder.id} className="flex items-center gap-1.5">
-          <span className="text-slate-600">/</span>
-          <Crumb folderId={folder.id} label={folder.name} current={i === path.length - 1} />
+        <span key={folder.id} className="flex shrink-0 items-center gap-0.5">
+          <ChevronRight className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.75} />
+          <Crumb
+            folderId={folder.id}
+            label={folder.name}
+            current={i === path.length - 1}
+          />
         </span>
       ))}
-    </div>
+    </nav>
   )
 }

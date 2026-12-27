@@ -1,12 +1,15 @@
 import { create } from 'zustand'
 import type {
+  AppPreferencesPatch,
   AudioDevice,
   ClipAudioSource,
   ClipStatus,
   Folder,
   NoiseSuppressionMode,
+  PadSizePreference,
   Sound,
   StoreSearchResult,
+  ThemePreference,
   VirtualMicStatus
 } from '@shared/types'
 import {
@@ -19,18 +22,29 @@ import { soundPlayer } from '../audio/player'
 import { findOutputDeviceId } from '../audio/deviceMatch'
 
 const volumeSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
-let clipToastTimer: ReturnType<typeof setTimeout> | null = null
+let toastTimer: ReturnType<typeof setTimeout> | null = null
 
-export interface ClipToast {
+export type AppView = 'board' | 'favorites' | 'store' | 'settings'
+export type SettingsSection = 'audio' | 'clip' | 'playback' | 'appearance' | 'library' | 'general'
+
+export interface AppToast {
   message: string
   soundId?: string
   folderId?: string | null
-  isError?: boolean
+  tone?: 'default' | 'error' | 'success'
 }
 
 interface SoundboardState {
   ready: boolean
+  appVersion: string
   errorMessage: string | null
+
+  activeView: AppView
+  settingsSection: SettingsSection
+  searchQuery: string
+  setActiveView: (view: AppView) => void
+  openSettings: (section?: SettingsSection) => void
+  setSearchQuery: (q: string) => void
 
   sounds: Sound[]
   folders: Folder[]
@@ -45,6 +59,8 @@ interface SoundboardState {
   headphoneSinkName: string | null
   globalMicVolume: number
   globalHeadphoneVolume: number
+  micMuted: boolean
+  headphoneMuted: boolean
 
   micStatus: VirtualMicStatus | null
   activeSoundIds: Set<string>
@@ -54,19 +70,31 @@ interface SoundboardState {
   clipDurationSeconds: number
   clipSource: ClipAudioSource
   clipStatus: ClipStatus | null
-  clipToast: ClipToast | null
+  clipNotifyWhenHidden: boolean
+
+  overlapPlayback: boolean
+  stopAllKeybind: string | null
+  defaultSoundVolume: number
+  confirmDelete: boolean
+  closeToTray: boolean
+  startMinimized: boolean
+  theme: ThemePreference
+  padSize: PadSizePreference
+  showKeybindBadges: boolean
+
+  toast: AppToast | null
+  showToast: (toast: AppToast, durationMs?: number) => void
+  dismissToast: () => void
 
   globalShortcutsSupported: boolean
 
-  /** id of the sound tile currently being dragged (drag-and-drop reorder / move to folder).
-   *  Kept in the store because dataTransfer contents aren't readable during dragover. */
   draggingSoundId: string | null
   setDraggingSoundId: (id: string | null) => void
   moveSound: (id: string, folderId: string | null, beforeId: string | null) => Promise<void>
 
-  contextMenu: { soundId: string; x: number; y: number } | null
-  openSoundMenu: (soundId: string, x: number, y: number) => void
-  closeSoundMenu: () => void
+  inspectedSoundId: string | null
+  openInspector: (soundId: string) => void
+  closeInspector: () => void
 
   trimSoundId: string | null
   openTrimEditor: (soundId: string) => void
@@ -78,11 +106,13 @@ interface SoundboardState {
   refreshDevices: () => Promise<void>
   reconnectVirtualMic: () => Promise<void>
 
-  importSounds: () => Promise<void>
+  importSounds: (folderId?: string | null) => Promise<void>
+  importDroppedPaths: (filePaths: string[], folderId?: string | null) => Promise<void>
   importFolder: () => Promise<void>
   createFolder: (name: string) => Promise<void>
   removeSound: (id: string) => Promise<void>
   setSoundVolume: (id: string, volume: number) => void
+  toggleFavorite: (id: string) => Promise<void>
   renameSound: (id: string, name: string) => void
   setSoundFolder: (id: string, folderId: string | null) => Promise<void>
   setSoundEmoji: (id: string, emoji: string | null) => Promise<void>
@@ -99,6 +129,7 @@ interface SoundboardState {
 
   playSound: (sound: Sound) => Promise<void>
   stopSound: (id: string) => void
+  stopAllSounds: () => void
 
   setMicSourceName: (name: string | null) => Promise<void>
   setNoiseSuppression: (mode: NoiseSuppressionMode) => Promise<void>
@@ -106,6 +137,8 @@ interface SoundboardState {
   setHeadphoneSinkName: (name: string | null) => Promise<void>
   setGlobalMicVolume: (v: number) => void
   setGlobalHeadphoneVolume: (v: number) => void
+  toggleMicMuted: () => void
+  toggleHeadphoneMuted: () => void
   setMicInputVolumePercent: (percent: number) => Promise<void>
 
   setClipKeybind: (accelerator: string | null) => Promise<{ ok: boolean; error?: string }>
@@ -113,12 +146,41 @@ interface SoundboardState {
   setClipDuration: (durationSeconds: number) => Promise<void>
   setClipSource: (source: ClipAudioSource) => Promise<void>
   saveClipNow: () => Promise<void>
-  dismissClipToast: () => void
+
+  setStopAllKeybind: (accelerator: string | null) => Promise<{ ok: boolean; error?: string }>
+  updatePreferences: (patch: AppPreferencesPatch) => Promise<void>
+}
+
+export function applyThemeToDocument(theme: ThemePreference): void {
+  const resolved =
+    theme === 'system'
+      ? window.matchMedia('(prefers-color-scheme: light)').matches
+        ? 'light'
+        : 'dark'
+      : theme
+  document.documentElement.dataset.theme = resolved
 }
 
 export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   ready: false,
+  appVersion: '0.8.0-beta.1',
   errorMessage: null,
+
+  activeView: 'board',
+  settingsSection: 'audio',
+  searchQuery: '',
+  setActiveView: (view) =>
+    set((s) => ({
+      activeView: view,
+      inspectedSoundId: view === 'board' || view === 'favorites' ? s.inspectedSoundId : null
+    })),
+  openSettings: (section) =>
+    set((s) => ({
+      activeView: 'settings',
+      settingsSection: section ?? s.settingsSection,
+      inspectedSoundId: null
+    })),
+  setSearchQuery: (q) => set({ searchQuery: q }),
 
   sounds: [],
   folders: [],
@@ -133,6 +195,8 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   headphoneSinkName: null,
   globalMicVolume: 1,
   globalHeadphoneVolume: 1,
+  micMuted: false,
+  headphoneMuted: false,
 
   micStatus: null,
   activeSoundIds: new Set(),
@@ -142,51 +206,73 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   clipDurationSeconds: DEFAULT_CLIP_DURATION_SECONDS,
   clipSource: 'desktop',
   clipStatus: null,
-  clipToast: null,
+  clipNotifyWhenHidden: true,
+
+  overlapPlayback: true,
+  stopAllKeybind: null,
+  defaultSoundVolume: 1,
+  confirmDelete: true,
+  closeToTray: true,
+  startMinimized: false,
+  theme: 'dark',
+  padSize: 'comfortable',
+  showKeybindBadges: true,
+
+  toast: null,
+  showToast: (toast, durationMs = 5000) => {
+    if (toastTimer) clearTimeout(toastTimer)
+    set({ toast })
+    toastTimer = setTimeout(() => {
+      toastTimer = null
+      set({ toast: null })
+    }, durationMs)
+  },
+  dismissToast: () => {
+    if (toastTimer) {
+      clearTimeout(toastTimer)
+      toastTimer = null
+    }
+    set({ toast: null })
+  },
 
   globalShortcutsSupported: true,
 
   draggingSoundId: null,
   setDraggingSoundId: (id) => set({ draggingSoundId: id }),
   moveSound: async (id, folderId, beforeId) => {
-    // Optimistic: apply the same pure move the main process will persist.
     set((state) => ({ sounds: moveSoundInList(state.sounds, id, folderId, beforeId) }))
     const sounds = await window.api.sounds.move(id, folderId, beforeId)
     set({ sounds })
   },
 
-  contextMenu: null,
-  openSoundMenu: (soundId, x, y) => set({ contextMenu: { soundId, x, y } }),
-  closeSoundMenu: () => set({ contextMenu: null }),
+  inspectedSoundId: null,
+  openInspector: (soundId) => set({ inspectedSoundId: soundId }),
+  closeInspector: () => set({ inspectedSoundId: null }),
 
   trimSoundId: null,
   openTrimEditor: (soundId) => {
     get().stopSound(soundId)
-    set({ trimSoundId: soundId, contextMenu: null })
+    set({ trimSoundId: soundId })
   },
   closeTrimEditor: () => set({ trimSoundId: null }),
   saveTrim: async (id, bytes) => {
     const sounds = await window.api.sounds.trim(id, bytes)
     set({ sounds, trimSoundId: null })
+    get().showToast({ message: 'Saved trimmed audio', tone: 'success' }, 3000)
   },
 
   init: async () => {
-    // Registered first (synchronously, before any await below) so it's already listening
-    // by the time `notifyReady()` (called at the very end, once `sounds` is actually
-    // populated - see below) tells main it's safe to flush a queued Stream Deck / hotkey
-    // play request. Flushing any earlier would deliver it before `get().sounds` has
-    // anything in it, silently dropping the request.
     window.api.app.onPlayRequested((soundId) => {
       const sound = get().sounds.find((s) => s.id === soundId)
       if (sound) void get().playSound(sound)
     })
 
-    // Pushed whenever a live-watched folder picks up changes on disk (no relaunch needed).
+    window.api.playback.onStopAllRequested(() => {
+      get().stopAllSounds()
+    })
+
     window.api.app.onLibraryChanged(({ sounds, folders }) => set({ sounds, folders }))
 
-    // Main pushes a fresh status when the OS default input changes (it has already re-pointed the
-    // mic path itself). Refresh the device lists too: a newly plugged-in headset is both a new
-    // source and the new default, and Settings needs its name.
     window.api.virtualMic.onStatusChanged((status) => {
       set({ micStatus: status })
       void get().refreshDevices()
@@ -194,55 +280,58 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
 
     window.api.clip.onStatusChanged((clipStatus) => set({ clipStatus }))
     window.api.clip.onSaved(({ sound, durationSeconds }) => {
-      if (clipToastTimer) clearTimeout(clipToastTimer)
       const sec = Math.max(1, Math.round(durationSeconds))
-      set({
-        clipToast: {
-          message: `Saved ${sec}s audio clip`,
+      get().showToast(
+        {
+          message: `Saved ${sec}s audio clip to Clips`,
           soundId: sound.id,
-          folderId: sound.folderId
-        }
-      })
-      clipToastTimer = setTimeout(() => {
-        clipToastTimer = null
-        set({ clipToast: null })
-      }, 6000)
+          folderId: sound.folderId,
+          tone: 'success'
+        },
+        6500
+      )
     })
     window.api.clip.onError((error) => {
-      if (clipToastTimer) clearTimeout(clipToastTimer)
-      set({ clipToast: { message: error, isError: true } })
-      clipToastTimer = setTimeout(() => {
-        clipToastTimer = null
-        set({ clipToast: null })
-      }, 5000)
+      get().showToast({ message: error, tone: 'error' }, 5000)
     })
 
     soundPlayer.setActiveChangeListener((ids) => set({ activeSoundIds: ids }))
 
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: light)')
+    mediaQuery.addEventListener('change', () => {
+      if (get().theme === 'system') applyThemeToDocument('system')
+    })
+
     try {
-      // Unlocks real device labels for navigator.mediaDevices.enumerateDevices().
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       stream.getTracks().forEach((t) => t.stop())
     } catch {
-      // Non-fatal: output-device labels may be missing, matching falls back to best-effort.
+      // Non-fatal: device matching still proceeds best-effort.
     }
 
-    navigator.mediaDevices.addEventListener('devicechange', () => {
+    navigator.mediaDevices?.addEventListener?.('devicechange', () => {
       void get().refreshDevices()
     })
 
-    const [settings, sourceDevices, sinkDevices, capabilities, clipStatus] = await Promise.all([
-      window.api.settings.get(),
-      window.api.devices.listSources(),
-      window.api.devices.listSinks(),
-      window.api.app.getCapabilities(),
-      window.api.clip.status()
-    ])
+    const [settings, sourceDevices, sinkDevices, capabilities, clipStatus, appVersion] =
+      await Promise.all([
+        window.api.settings.get(),
+        window.api.devices.listSources(),
+        window.api.devices.listSinks(),
+        window.api.app.getCapabilities(),
+        window.api.clip.status(),
+        window.api.app.getVersion()
+      ])
 
     soundPlayer.setGlobalMicVolume(settings.globalMicVolume)
     soundPlayer.setGlobalHeadphoneVolume(settings.globalHeadphoneVolume)
 
+    const theme: ThemePreference =
+      settings.theme === 'light' || settings.theme === 'system' ? settings.theme : 'dark'
+    applyThemeToDocument(theme)
+
     set({
+      appVersion,
       sounds: settings.sounds,
       folders: settings.folders,
       micSourceName: settings.micSourceName,
@@ -255,7 +344,20 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
       clipEnabled: settings.clipEnabled ?? false,
       clipDurationSeconds: settings.clipDurationSeconds ?? DEFAULT_CLIP_DURATION_SECONDS,
       clipSource: settings.clipSource ?? 'desktop',
+      clipNotifyWhenHidden: settings.clipNotifyWhenHidden ?? true,
       clipStatus,
+      overlapPlayback: settings.overlapPlayback ?? true,
+      stopAllKeybind: settings.stopAllKeybind ?? null,
+      defaultSoundVolume: settings.defaultSoundVolume ?? 1,
+      confirmDelete: settings.confirmDelete ?? true,
+      closeToTray: settings.closeToTray ?? true,
+      startMinimized: settings.startMinimized ?? false,
+      theme,
+      padSize:
+        settings.padSize === 'compact' || settings.padSize === 'large'
+          ? settings.padSize
+          : 'comfortable',
+      showKeybindBadges: settings.showKeybindBadges ?? true,
       sourceDevices,
       sinkDevices,
       globalShortcutsSupported: capabilities.globalShortcuts
@@ -268,7 +370,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   },
 
   refreshRouting: async () => {
-    const devices = await navigator.mediaDevices.enumerateDevices()
+    const devices = (await navigator.mediaDevices?.enumerateDevices?.().catch(() => [])) ?? []
     const micSinkId = findOutputDeviceId(devices, VIRTUAL_MIC_SINK_DESCRIPTION)
     soundPlayer.setMicSinkDeviceId(micSinkId)
 
@@ -302,9 +404,26 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     }
   },
 
-  importSounds: async () => {
-    const sounds = await window.api.sounds.import()
+  importSounds: async (folderId) => {
+    const targetFolder = folderId !== undefined ? folderId : get().selectedFolderId
+    const before = get().sounds.length
+    const sounds = await window.api.sounds.import(targetFolder)
     set({ sounds })
+    const added = sounds.length - before
+    if (added > 0) {
+      get().showToast({ message: `Added ${added} sound${added === 1 ? '' : 's'}`, tone: 'success' }, 3000)
+    }
+  },
+
+  importDroppedPaths: async (filePaths, folderId) => {
+    const targetFolder = folderId !== undefined ? folderId : get().selectedFolderId
+    const before = get().sounds.length
+    const sounds = await window.api.sounds.importPaths(filePaths, targetFolder)
+    set({ sounds })
+    const added = sounds.length - before
+    if (added > 0) {
+      get().showToast({ message: `Imported ${added} audio file${added === 1 ? '' : 's'}`, tone: 'success' }, 3000)
+    }
   },
 
   importFolder: async () => {
@@ -314,7 +433,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   },
 
   createFolder: async (name) => {
-    const parentId = get().selectedFolderId
+    const parentId = get().activeView === 'board' ? get().selectedFolderId : null
     const folders = await window.api.folders.create(name, parentId)
     set({ folders })
   },
@@ -322,7 +441,10 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   removeSound: async (id) => {
     get().stopSound(id)
     const sounds = await window.api.sounds.remove(id)
-    set({ sounds })
+    set((s) => ({
+      sounds,
+      inspectedSoundId: s.inspectedSoundId === id ? null : s.inspectedSoundId
+    }))
   },
 
   setSoundVolume: (id, volume) => {
@@ -340,6 +462,17 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
         volumeSaveTimers.delete(id)
       }, 250)
     )
+  },
+
+  toggleFavorite: async (id) => {
+    const current = get().sounds.find((s) => s.id === id)
+    if (!current) return
+    const next = !current.favorite
+    set((state) => ({
+      sounds: state.sounds.map((s) => (s.id === id ? { ...s, favorite: next } : s))
+    }))
+    const sounds = await window.api.sounds.setFavorite(id, next)
+    set({ sounds })
   },
 
   renameSound: (id, name) => {
@@ -387,8 +520,6 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   },
 
   removeFolder: async (id) => {
-    // Navigate up to the removed folder's own parent (not always root) if we were inside it -
-    // its sounds/subfolders get promoted there too, so that's where they'll actually show up.
     const parentId = get().folders.find((f) => f.id === id)?.parentId ?? null
     const { sounds, folders } = await window.api.folders.remove(id)
     set((state) => ({
@@ -403,19 +534,27 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     set({ sounds, folders })
   },
 
-  selectFolder: (id) => set({ selectedFolderId: id }),
+  selectFolder: (id) => set({ selectedFolderId: id, activeView: 'board', searchQuery: '' }),
 
   downloadStoreSound: async (result) => {
     const { sounds, folders } = await window.api.store.download(result)
     set({ sounds, folders })
+    get().showToast({ message: `Added "${result.title}" to Store folder`, tone: 'success' }, 3000)
   },
 
   playSound: async (sound) => {
+    if (!get().overlapPlayback) {
+      soundPlayer.stopAll()
+    }
     await soundPlayer.play(sound)
   },
 
   stopSound: (id) => {
     soundPlayer.stopSound(id)
+  },
+
+  stopAllSounds: () => {
+    soundPlayer.stopAll()
   },
 
   setMicSourceName: async (name) => {
@@ -442,15 +581,27 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   },
 
   setGlobalMicVolume: (v) => {
-    set({ globalMicVolume: v })
+    set({ globalMicVolume: v, micMuted: v === 0 ? get().micMuted : false })
     soundPlayer.setGlobalMicVolume(v)
     window.api.settings.setGlobalMicVolume(v)
   },
 
   setGlobalHeadphoneVolume: (v) => {
-    set({ globalHeadphoneVolume: v })
+    set({ globalHeadphoneVolume: v, headphoneMuted: v === 0 ? get().headphoneMuted : false })
     soundPlayer.setGlobalHeadphoneVolume(v)
     window.api.settings.setGlobalHeadphoneVolume(v)
+  },
+
+  toggleMicMuted: () => {
+    const next = !get().micMuted
+    set({ micMuted: next })
+    soundPlayer.setGlobalMicVolume(next ? 0 : get().globalMicVolume)
+  },
+
+  toggleHeadphoneMuted: () => {
+    const next = !get().headphoneMuted
+    set({ headphoneMuted: next })
+    soundPlayer.setGlobalHeadphoneVolume(next ? 0 : get().globalHeadphoneVolume)
   },
 
   setMicInputVolumePercent: async (percent) => {
@@ -489,11 +640,15 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     set({ sounds: result.sounds, folders: result.folders })
   },
 
-  dismissClipToast: () => {
-    if (clipToastTimer) {
-      clearTimeout(clipToastTimer)
-      clipToastTimer = null
-    }
-    set({ clipToast: null })
+  setStopAllKeybind: async (accelerator) => {
+    const result = await window.api.playback.setStopAllKeybind(accelerator)
+    set({ stopAllKeybind: result.keybind })
+    return { ok: !result.error, error: result.error }
+  },
+
+  updatePreferences: async (patch) => {
+    if (patch.theme) applyThemeToDocument(patch.theme)
+    set((s) => ({ ...s, ...patch }))
+    await window.api.settings.update(patch)
   }
 }))

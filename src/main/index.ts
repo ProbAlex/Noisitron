@@ -23,6 +23,7 @@ import { moveSoundInList } from '../shared/ordering'
 import {
   DEFAULT_CLIP_DURATION_SECONDS,
   DEFAULT_SETTINGS,
+  type AppPreferencesPatch,
   type ClipAudioSource,
   type Settings,
   type Sound,
@@ -107,6 +108,7 @@ function migrateSounds(): void {
     imagePath: null,
     keybind: null,
     sourcePath: null,
+    favorite: false,
     ...(s as Partial<Sound>)
   })) as Sound[]
   store.set('sounds', sounds)
@@ -128,6 +130,12 @@ function sendPlayRequest(soundId: string): void {
     mainWindow.webContents.send('sounds:playRequested', soundId)
   } else {
     pendingPlayRequests.push(soundId)
+  }
+}
+
+function sendStopAllRequest(): void {
+  if (mainWindow && windowReady) {
+    mainWindow.webContents.send('sounds:stopAllRequested')
   }
 }
 
@@ -159,7 +167,7 @@ function probeGlobalShortcutSupport(): void {
   globalShortcutsSupported = ok
 }
 
-/** Re-registers every sound's global hotkey and the instant-clip hotkey. Call after any change. */
+/** Re-registers every sound's global hotkey, instant-clip hotkey, and stop-all hotkey. */
 function syncShortcuts(): void {
   globalShortcut.unregisterAll()
   for (const sound of persistedSounds()) {
@@ -173,6 +181,30 @@ function syncShortcuts(): void {
       void saveAudioClip()
     })
   }
+  const stopAllKeybind = store.get('stopAllKeybind') ?? null
+  if (stopAllKeybind) {
+    globalShortcut.register(stopAllKeybind, () => sendStopAllRequest())
+  }
+}
+
+function findKeybindConflict(
+  accelerator: string,
+  ignore?: { soundId?: string; isClip?: boolean; isStopAll?: boolean }
+): string | null {
+  const normalized = normalizeAccelerator(accelerator)
+  const soundConflict = persistedSounds().find(
+    (s) => s.id !== ignore?.soundId && s.keybind && normalizeAccelerator(s.keybind) === normalized
+  )
+  if (soundConflict) return `Already bound to "${soundConflict.name}"`
+  const clipKeybind = store.get('clipKeybind') ?? null
+  if (!ignore?.isClip && clipKeybind && normalizeAccelerator(clipKeybind) === normalized) {
+    return 'Already bound to "Instant clip"'
+  }
+  const stopAllKeybind = store.get('stopAllKeybind') ?? null
+  if (!ignore?.isStopAll && stopAllKeybind && normalizeAccelerator(stopAllKeybind) === normalized) {
+    return 'Already bound to "Stop all sounds"'
+  }
+  return null
 }
 
 function resolveSoundForCli(value: string): Sound | undefined {
@@ -185,11 +217,15 @@ function resolveSoundForCli(value: string): Sound | undefined {
   return sounds.find((s) => s.name.toLowerCase().includes(lower))
 }
 
-/** Handles `--play=<id-or-name>` and `--clip`, the flags a Stream Deck button or WM shortcut invokes. */
+/** Handles `--play=<id-or-name>`, `--clip`, and `--stop` CLI/Stream Deck triggers. */
 function handleCliArgs(argv: string[]): void {
   for (const arg of argv) {
     if (arg === '--clip') {
       void saveAudioClip()
+      continue
+    }
+    if (arg === '--stop') {
+      sendStopAllRequest()
       continue
     }
     const match = /^--play=(.+)$/.exec(arg)
@@ -214,6 +250,8 @@ function printSoundListAndExit(): void {
 async function copySoundFilesIntoLibrary(paths: string[], folderId: string | null): Promise<Sound[]> {
   const soundsDir = getSoundsDir()
   const sounds = persistedSounds()
+  const rawDefaultVol = store.get('defaultSoundVolume') ?? 1
+  const defaultVol = Number.isFinite(rawDefaultVol) ? Math.min(1.5, Math.max(0, rawDefaultVol)) : 1
   for (const srcPath of paths) {
     const ext = extname(srcPath).slice(1).toLowerCase()
     if (!ALLOWED_EXTENSIONS.includes(ext)) continue
@@ -225,12 +263,13 @@ async function copySoundFilesIntoLibrary(paths: string[], folderId: string | nul
       name: basename(srcPath, extname(srcPath)),
       filePath: destPath,
       ext,
-      volume: 1,
+      volume: defaultVol,
       folderId,
       emoji: null,
       imagePath: null,
       keybind: null,
-      sourcePath: srcPath
+      sourcePath: srcPath,
+      favorite: false
     })
   }
   store.set('sounds', sounds)
@@ -307,17 +346,20 @@ async function saveAudioClip(): Promise<SaveClipResult> {
     minute: '2-digit',
     second: '2-digit'
   })
+  const rawDefaultVol = store.get('defaultSoundVolume') ?? 1
+  const defaultVol = Number.isFinite(rawDefaultVol) ? Math.min(1.5, Math.max(0, rawDefaultVol)) : 1
   const sound: Sound = {
     id,
     name: `Clip ${timeLabel}`,
     filePath: destPath,
     ext: 'wav',
-    volume: 1,
+    volume: defaultVol,
     folderId: folder.id,
     emoji: '📼',
     imagePath: null,
     keybind: null,
-    sourcePath: null
+    sourcePath: null,
+    favorite: false
   }
 
   const sounds = persistedSounds()
@@ -328,7 +370,12 @@ async function saveAudioClip(): Promise<SaveClipResult> {
   const roundedSec = Math.max(1, Math.round(capture.durationSeconds))
   mainWindow?.webContents.send('clip:saved', { sound, durationSeconds: capture.durationSeconds })
 
-  if ((!mainWindow || !mainWindow.isVisible() || !mainWindow.isFocused()) && Notification.isSupported()) {
+  const notifyWhenHidden = store.get('clipNotifyWhenHidden') ?? true
+  if (
+    notifyWhenHidden &&
+    (!mainWindow || !mainWindow.isVisible() || !mainWindow.isFocused()) &&
+    Notification.isSupported()
+  ) {
     const note = new Notification({
       title: 'Noisitron — Clip Saved',
       body: `Saved ${roundedSec}s audio clip to ${folder.name}`
@@ -352,17 +399,20 @@ async function downloadStoreSound(result: StoreSearchResult): Promise<Sound> {
   const destPath = join(getSoundsDir(), `${id}.mp3`)
   await fs.writeFile(destPath, bytes)
 
+  const rawDefaultVol = store.get('defaultSoundVolume') ?? 1
+  const defaultVol = Number.isFinite(rawDefaultVol) ? Math.min(1.5, Math.max(0, rawDefaultVol)) : 1
   const sound: Sound = {
     id,
     name: result.title,
     filePath: destPath,
     ext: 'mp3',
-    volume: 1,
+    volume: defaultVol,
     folderId: folder.id,
     emoji: null,
     imagePath: null,
     keybind: null,
-    sourcePath: null
+    sourcePath: null,
+    favorite: false
   }
   const sounds = persistedSounds()
   sounds.push(sound)
@@ -461,7 +511,7 @@ function createWindow(startHidden: boolean): void {
     minWidth: 820,
     minHeight: 580,
     autoHideMenuBar: true,
-    backgroundColor: '#0b0c10',
+    backgroundColor: '#121315',
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -474,16 +524,14 @@ function createWindow(startHidden: boolean): void {
   mainWindow.on('ready-to-show', () => {
     if (!startHidden) mainWindow?.show()
   })
-  // Pending play requests are flushed when the renderer explicitly signals it's listening
-  // (app:notifyReady), not on did-finish-load - that event only means the page finished
-  // loading, not that React has mounted and registered the IPC listener yet, and a message
-  // sent before anyone is listening for it is just lost.
 
-  // Closing the window (native X, a WM close shortcut, etc.) hides it instead of quitting,
-  // so the tray-resident app keeps playing sounds via keybinds/CLI. Only an explicit Quit
-  // (tray menu / Settings button) sets `quitRequested` and lets the close actually go through.
+  // Depending on `closeToTray`, closing the window either minimizes to tray (default, keeping
+  // hotkeys and the clip buffer alive) or quits the app cleanly.
   mainWindow.on('close', (e) => {
-    if (quitRequested) return
+    if (quitRequested || !(store.get('closeToTray') ?? true)) {
+      quitRequested = true
+      return
+    }
     e.preventDefault()
     mainWindow?.hide()
   })
@@ -515,6 +563,7 @@ function createTray(): void {
     Menu.buildFromTemplate([
       { label: 'Show Noisitron', click: showMainWindow },
       { label: 'Save Audio Clip', click: () => void saveAudioClip() },
+      { label: 'Stop All Sounds', click: () => sendStopAllRequest() },
       { type: 'separator' },
       {
         label: 'Quit',
@@ -562,6 +611,30 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('settings:get', () => store.store)
+  ipcMain.handle('settings:update', (_e, patch: AppPreferencesPatch) => {
+    if (patch.clipNotifyWhenHidden !== undefined)
+      store.set('clipNotifyWhenHidden', Boolean(patch.clipNotifyWhenHidden))
+    if (patch.overlapPlayback !== undefined)
+      store.set('overlapPlayback', Boolean(patch.overlapPlayback))
+    if (patch.defaultSoundVolume !== undefined && Number.isFinite(patch.defaultSoundVolume))
+      store.set('defaultSoundVolume', Math.min(1.5, Math.max(0, patch.defaultSoundVolume)))
+    if (patch.confirmDelete !== undefined)
+      store.set('confirmDelete', Boolean(patch.confirmDelete))
+    if (patch.closeToTray !== undefined) store.set('closeToTray', Boolean(patch.closeToTray))
+    if (patch.startMinimized !== undefined)
+      store.set('startMinimized', Boolean(patch.startMinimized))
+    if (patch.theme === 'dark' || patch.theme === 'light' || patch.theme === 'system')
+      store.set('theme', patch.theme)
+    if (
+      patch.padSize === 'compact' ||
+      patch.padSize === 'comfortable' ||
+      patch.padSize === 'large'
+    )
+      store.set('padSize', patch.padSize)
+    if (patch.showKeybindBadges !== undefined)
+      store.set('showKeybindBadges', Boolean(patch.showKeybindBadges))
+    return store.store
+  })
   ipcMain.handle('settings:setHeadphoneSink', (_e, sinkName: string | null) => {
     store.set('headphoneSinkName', sinkName)
     void syncClipper()
@@ -573,7 +646,7 @@ function registerIpcHandlers(): void {
     store.set('globalHeadphoneVolume', v)
   })
 
-  ipcMain.handle('sounds:import', async () => {
+  ipcMain.handle('sounds:import', async (_e, folderId: string | null = null) => {
     if (!mainWindow) return persistedSounds()
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Import sounds',
@@ -581,8 +654,27 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Audio', extensions: ALLOWED_EXTENSIONS }]
     })
     if (result.canceled || result.filePaths.length === 0) return persistedSounds()
-    const sounds = await copySoundFilesIntoLibrary(result.filePaths, null)
+    const safeFolderId =
+      folderId && persistedFolders().some((f) => f.id === folderId) ? folderId : null
+    const sounds = await copySoundFilesIntoLibrary(result.filePaths, safeFolderId)
     syncShortcuts()
+    return sounds
+  })
+
+  ipcMain.handle('sounds:importPaths', async (_e, filePaths: string[], folderId: string | null = null) => {
+    if (!Array.isArray(filePaths) || filePaths.length === 0) return persistedSounds()
+    const safeFolderId =
+      folderId && persistedFolders().some((f) => f.id === folderId) ? folderId : null
+    const sounds = await copySoundFilesIntoLibrary(filePaths, safeFolderId)
+    syncShortcuts()
+    return sounds
+  })
+
+  ipcMain.handle('sounds:setFavorite', (_e, id: string, favorite: boolean) => {
+    const sounds = persistedSounds()
+    const target = sounds.find((s) => s.id === id)
+    if (target) target.favorite = Boolean(favorite)
+    store.set('sounds', sounds)
     return sounds
   })
 
@@ -787,16 +879,9 @@ function registerIpcHandlers(): void {
       return { sounds }
     }
 
-    const normalized = normalizeAccelerator(accelerator)
-    const conflict = sounds.find(
-      (s) => s.id !== id && s.keybind && normalizeAccelerator(s.keybind) === normalized
-    )
-    if (conflict) {
-      return { sounds, error: `Already bound to "${conflict.name}"` }
-    }
-    const existingClipBind = store.get('clipKeybind') ?? null
-    if (existingClipBind && normalizeAccelerator(existingClipBind) === normalized) {
-      return { sounds, error: 'Already bound to "Instant clip"' }
+    const conflictError = findKeybindConflict(accelerator, { soundId: id })
+    if (conflictError) {
+      return { sounds, error: conflictError }
     }
 
     const testOk = globalShortcut.register(accelerator, () => {})
@@ -840,12 +925,9 @@ function registerIpcHandlers(): void {
       return { keybind: null, clipEnabled: currentEnabled }
     }
 
-    const normalized = normalizeAccelerator(accelerator)
-    const conflict = persistedSounds().find(
-      (s) => s.keybind && normalizeAccelerator(s.keybind) === normalized
-    )
-    if (conflict) {
-      return { keybind: current, clipEnabled: currentEnabled, error: `Already bound to "${conflict.name}"` }
+    const conflictError = findKeybindConflict(accelerator, { isClip: true })
+    if (conflictError) {
+      return { keybind: current, clipEnabled: currentEnabled, error: conflictError }
     }
 
     const testOk = globalShortcut.register(accelerator, () => {})
@@ -882,9 +964,35 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle('clip:saveNow', () => saveAudioClip())
 
+  ipcMain.handle('playback:setStopAllKeybind', (_e, accelerator: string | null) => {
+    const current = store.get('stopAllKeybind') ?? null
+    if (accelerator === null) {
+      store.set('stopAllKeybind', null)
+      syncShortcuts()
+      return { keybind: null }
+    }
+    const conflictError = findKeybindConflict(accelerator, { isStopAll: true })
+    if (conflictError) {
+      return { keybind: current, error: conflictError }
+    }
+    const testOk = globalShortcut.register(accelerator, () => {})
+    if (testOk) globalShortcut.unregister(accelerator)
+    if (!testOk) {
+      const error = globalShortcutsSupported
+        ? "That combination couldn't be registered — it may already be used by another app."
+        : "Global shortcuts aren't available in this desktop session (common on Wayland). Use the --stop command-line flag instead."
+      return { keybind: current, error }
+    }
+    store.set('stopAllKeybind', accelerator)
+    syncShortcuts()
+    return { keybind: accelerator }
+  })
+
   ipcMain.handle('app:getExecPath', () => getInvocationCommand())
+  ipcMain.handle('app:getVersion', () => app.getVersion())
   ipcMain.handle('app:getCapabilities', () => ({ globalShortcuts: globalShortcutsSupported }))
   ipcMain.handle('app:openSoundsFolder', () => shell.openPath(getSoundsDir()))
+  ipcMain.handle('app:openConfigFolder', () => shell.openPath(dirname(store.path)))
   ipcMain.handle('app:copyToClipboard', (_e, text: string) => {
     clipboard.writeText(text)
   })
@@ -929,7 +1037,7 @@ app.on('will-quit', () => {
  *  e.g. a Stream Deck button or WM shortcut - shouldn't pop the GUI window up over whatever the
  *  user is doing. A bare launch (no flags) still opens normally. */
 function hasBackgroundFlag(argv: string[]): boolean {
-  return argv.some((a) => a.startsWith('--play=') || a === '--clip')
+  return argv.some((a) => a.startsWith('--play=') || a === '--clip' || a === '--stop')
 }
 
 app.whenReady().then(async () => {
@@ -967,7 +1075,7 @@ app.whenReady().then(async () => {
   })
 
   registerIpcHandlers()
-  createWindow(hasBackgroundFlag(process.argv))
+  createWindow(hasBackgroundFlag(process.argv) || Boolean(store.get('startMinimized') ?? false))
   audioClipper.setStatusChangeListener((status) => {
     mainWindow?.webContents.send('clip:statusChanged', status)
   })

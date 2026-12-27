@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { Play, Scissors, Square, X } from 'lucide-react'
 import { useSoundboardStore } from '../store/soundboard'
 import { encodeWav } from '../utils/wav'
 
 const CANVAS_WIDTH = 640
-const CANVAS_HEIGHT = 140
+const CANVAS_HEIGHT = 152
 const MIN_SELECTION_SECONDS = 0.05
 
 function formatTime(seconds: number): string {
@@ -23,8 +24,19 @@ function drawWaveform(canvas: HTMLCanvasElement, data: Float32Array): void {
 
   const mid = CANVAS_HEIGHT / 2
   const samplesPerPixel = Math.max(1, Math.floor(data.length / CANVAS_WIDTH))
-  ctx.strokeStyle = '#a78bfa'
+
+  // Center zero line
+  ctx.strokeStyle = 'rgba(150, 146, 138, 0.2)'
   ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(0, mid + 0.5)
+  ctx.lineTo(CANVAS_WIDTH, mid + 0.5)
+  ctx.stroke()
+
+  const accent =
+    getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() || '#f26b29'
+  ctx.strokeStyle = accent
+  ctx.lineWidth = 1.2
   ctx.beginPath()
   for (let x = 0; x < CANVAS_WIDTH; x++) {
     const start = x * samplesPerPixel
@@ -36,8 +48,8 @@ function drawWaveform(canvas: HTMLCanvasElement, data: Float32Array): void {
       if (v < min) min = v
       if (v > max) max = v
     }
-    ctx.moveTo(x + 0.5, mid - max * mid)
-    ctx.lineTo(x + 0.5, mid - min * mid)
+    ctx.moveTo(x + 0.5, mid - max * (mid - 8))
+    ctx.lineTo(x + 0.5, mid - min * (mid - 8))
   }
   ctx.stroke()
 }
@@ -52,27 +64,38 @@ export function TrimEditor() {
   const trackRef = useRef<HTMLDivElement>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const previewSourceRef = useRef<AudioBufferSourceNode | null>(null)
+  const rafRef = useRef<number | null>(null)
   const dragRef = useRef<'start' | 'end' | null>(null)
 
   const [buffer, setBuffer] = useState<AudioBuffer | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [startRatio, setStartRatio] = useState(0)
   const [endRatio, setEndRatio] = useState(1)
+  const [playheadRatio, setPlayheadRatio] = useState<number | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  const startRatioRef = useRef(startRatio)
+  const endRatioRef = useRef(endRatio)
+  startRatioRef.current = startRatio
+  endRatioRef.current = endRatio
 
   useEffect(() => {
     setBuffer(null)
     setLoadError(null)
     setStartRatio(0)
     setEndRatio(1)
+    setPlayheadRatio(null)
     if (!sound) return
 
     let cancelled = false
     void (async () => {
       try {
         const bytes = await window.api.sounds.readFile(sound.filePath)
-        const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+        const arrayBuffer = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength
+        ) as ArrayBuffer
         const ctx = audioCtxRef.current ?? new AudioContext()
         audioCtxRef.current = ctx
         const decoded = await ctx.decodeAudioData(arrayBuffer)
@@ -92,27 +115,79 @@ export function TrimEditor() {
   }, [buffer])
 
   useEffect(() => {
-    if (!trimSoundId) return
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key === 'Escape') closeTrimEditor()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [trimSoundId, closeTrimEditor])
-
-  useEffect(() => {
     return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current)
       previewSourceRef.current?.stop()
       void audioCtxRef.current?.close()
     }
   }, [])
 
-  // Refs mirroring latest ratios so the drag handlers (captured once per pointerdown)
-  // always clamp against the other handle's *current* position, not a stale closure.
-  const startRatioRef = useRef(startRatio)
-  const endRatioRef = useRef(endRatio)
-  startRatioRef.current = startRatio
-  endRatioRef.current = endRatio
+  function stopPreview(): void {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    try {
+      previewSourceRef.current?.stop()
+    } catch {
+      // already stopped
+    }
+    previewSourceRef.current = null
+    setPreviewing(false)
+    setPlayheadRatio(null)
+  }
+
+  function togglePreview(): void {
+    if (!buffer) return
+    if (previewing) {
+      stopPreview()
+      return
+    }
+    const ctx = audioCtxRef.current
+    if (!ctx) return
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(ctx.destination)
+    const startSec = startRatioRef.current * buffer.duration
+    const durSec = Math.max(0.01, endRatioRef.current * buffer.duration - startSec)
+    const startedAt = ctx.currentTime
+
+    source.onended = () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+      previewSourceRef.current = null
+      setPreviewing(false)
+      setPlayheadRatio(null)
+    }
+
+    source.start(0, startSec, durSec)
+    previewSourceRef.current = source
+    setPreviewing(true)
+
+    const tick = (): void => {
+      const elapsed = ctx.currentTime - startedAt
+      if (elapsed <= durSec) {
+        setPlayheadRatio((startSec + elapsed) / buffer.duration)
+        rafRef.current = requestAnimationFrame(tick)
+      }
+    }
+    rafRef.current = requestAnimationFrame(tick)
+  }
+
+  useEffect(() => {
+    if (!trimSoundId) return
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.key === 'Escape') {
+        stopPreview()
+        closeTrimEditor()
+      } else if (e.key === ' ' && buffer) {
+        e.preventDefault()
+        togglePreview()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [trimSoundId, closeTrimEditor, buffer, previewing])
 
   if (!trimSoundId || !sound) return null
 
@@ -142,34 +217,6 @@ export function TrimEditor() {
     window.addEventListener('pointerup', onUp)
   }
 
-  function stopPreview(): void {
-    previewSourceRef.current?.stop()
-    previewSourceRef.current = null
-    setPreviewing(false)
-  }
-
-  function togglePreview(): void {
-    if (!buffer) return
-    if (previewing) {
-      stopPreview()
-      return
-    }
-    const ctx = audioCtxRef.current
-    if (!ctx) return
-    const source = ctx.createBufferSource()
-    source.buffer = buffer
-    source.connect(ctx.destination)
-    const start = startRatio * buffer.duration
-    const duration = Math.max(0.01, endRatio * buffer.duration - start)
-    source.onended = () => {
-      previewSourceRef.current = null
-      setPreviewing(false)
-    }
-    source.start(0, start, duration)
-    previewSourceRef.current = source
-    setPreviewing(true)
-  }
-
   async function handleSave(): Promise<void> {
     if (!buffer || !sound) return
     stopPreview()
@@ -189,90 +236,173 @@ export function TrimEditor() {
   }
 
   const duration = buffer?.duration ?? 0
+  const selectedDuration = Math.max(0, endRatio - startRatio) * duration
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 animate-fade-in" onClick={closeTrimEditor}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-6 backdrop-blur-[2px] animate-fade-in"
+      onClick={() => {
+        stopPreview()
+        closeTrimEditor()
+      }}
+    >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-base-700 bg-base-850 p-6 shadow-2xl shadow-black/50 animate-pop-in"
+        className="flex w-full max-w-[700px] flex-col gap-5 rounded-2xl border border-line-strong bg-surface-elevated p-6 shadow-2xl shadow-black/50 animate-pop-in"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-100">Trim "{sound.name}"</h2>
-          <button onClick={closeTrimEditor} className="text-slate-400 hover:text-slate-200">
-            ✕
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
+              <Scissors className="h-4 w-4" strokeWidth={1.75} />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-ink-primary">Trim "{sound.name}"</h2>
+              <p className="text-xs text-ink-muted">
+                Drag the orange handles to keep only the part you want. Press Space to preview.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              stopPreview()
+              closeTrimEditor()
+            }}
+            aria-label="Close trim editor"
+            className="pressable flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
 
-        {loadError && <p className="text-sm text-red-400">{loadError}</p>}
+        {loadError && (
+          <p className="rounded-xl border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
+            {loadError}
+          </p>
+        )}
 
         {!buffer && !loadError && (
-          <div className="flex h-[140px] items-center justify-center text-sm text-slate-500">Loading…</div>
+          <div className="flex h-[152px] items-center justify-center rounded-xl border border-line bg-surface-well text-sm text-ink-muted">
+            Loading waveform…
+          </div>
         )}
 
         {buffer && (
           <>
             <div
               ref={trackRef}
-              className="relative select-none overflow-hidden rounded-lg bg-base-950"
-              style={{ width: CANVAS_WIDTH, height: CANVAS_HEIGHT }}
+              className="relative w-full select-none overflow-hidden rounded-xl border border-line bg-surface-well"
+              style={{ height: CANVAS_HEIGHT }}
             >
-              <canvas ref={canvasRef} style={{ width: CANVAS_WIDTH, height: CANVAS_HEIGHT }} />
+              <canvas ref={canvasRef} className="h-full w-full" />
+
+              {/* Cut regions */}
               <div
-                className="absolute inset-y-0 left-0 bg-black/60"
+                className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
                 style={{ width: `${startRatio * 100}%` }}
               />
               <div
-                className="absolute inset-y-0 right-0 bg-black/60"
+                className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
                 style={{ width: `${(1 - endRatio) * 100}%` }}
               />
+
+              {/* Active selection frame */}
+              <div
+                className="pointer-events-none absolute inset-y-0 border-y-2 border-accent/80"
+                style={{
+                  left: `${startRatio * 100}%`,
+                  width: `${(endRatio - startRatio) * 100}%`
+                }}
+              />
+
+              {/* Live Playhead */}
+              {playheadRatio !== null && (
+                <div
+                  className="pointer-events-none absolute inset-y-0 w-[2px] bg-ink-primary"
+                  style={{ left: `${playheadRatio * 100}%` }}
+                />
+              )}
+
+              {/* Start Handle */}
               <div
                 onPointerDown={(e) => {
                   e.preventDefault()
                   startDrag('start')
                 }}
                 title="Drag to set start"
-                className="absolute inset-y-0 w-3 -translate-x-1/2 cursor-ew-resize bg-accent"
+                className="absolute inset-y-0 flex w-4 -translate-x-1/2 cursor-ew-resize items-center justify-center"
                 style={{ left: `${startRatio * 100}%` }}
-              />
+              >
+                <div className="flex h-full w-1.5 items-center justify-center rounded-full bg-accent">
+                  <div className="h-5 w-0.5 rounded-full bg-white/90" />
+                </div>
+              </div>
+
+              {/* End Handle */}
               <div
                 onPointerDown={(e) => {
                   e.preventDefault()
                   startDrag('end')
                 }}
                 title="Drag to set end"
-                className="absolute inset-y-0 w-3 -translate-x-1/2 cursor-ew-resize bg-accent"
+                className="absolute inset-y-0 flex w-4 -translate-x-1/2 cursor-ew-resize items-center justify-center"
                 style={{ left: `${endRatio * 100}%` }}
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-xs tabular-nums text-slate-400">
-              <span>{formatTime(startRatio * duration)}</span>
-              <span className="text-slate-500">
-                selection: {formatTime(Math.max(0, endRatio - startRatio) * duration)}
-              </span>
-              <span>{formatTime(endRatio * duration)}</span>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 border-t border-base-700 pt-4">
-              <button
-                onClick={togglePreview}
-                className="rounded-lg border border-base-600 px-3 py-1.5 text-sm font-medium text-slate-300 hover:border-base-500 hover:text-slate-100"
               >
-                {previewing ? '■ Stop' : '▶ Preview selection'}
+                <div className="flex h-full w-1.5 items-center justify-center rounded-full bg-accent">
+                  <div className="h-5 w-0.5 rounded-full bg-white/90" />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between font-mono text-xs tabular-nums text-ink-secondary">
+              <span>Start {formatTime(startRatio * duration)}</span>
+              <span className="rounded-md bg-surface-well px-2.5 py-1 text-ink-primary">
+                Selection {formatTime(selectedDuration)}
+              </span>
+              <span>End {formatTime(endRatio * duration)}</span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-line-subtle pt-4">
+              <button
+                type="button"
+                onClick={togglePreview}
+                className="pressable inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-primary hover:border-line-strong hover:bg-surface-hover"
+              >
+                {previewing ? (
+                  <>
+                    <Square className="h-3.5 w-3.5 text-accent" fill="currentColor" strokeWidth={0} />
+                    <span>Stop</span>
+                  </>
+                ) : (
+                  <>
+                    <Play
+                      className="h-3.5 w-3.5 text-accent"
+                      fill="currentColor"
+                      strokeWidth={0}
+                    />
+                    <span>Preview</span>
+                  </>
+                )}
               </button>
+
               <div className="flex items-center gap-2">
                 <button
-                  onClick={closeTrimEditor}
-                  className="rounded-lg border border-base-600 px-3 py-1.5 text-sm font-medium text-slate-300 hover:border-base-500 hover:text-slate-100"
+                  type="button"
+                  onClick={() => {
+                    stopPreview()
+                    closeTrimEditor()
+                  }}
+                  className="pressable rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-medium text-ink-secondary hover:border-line-strong hover:text-ink-primary"
                 >
                   Cancel
                 </button>
                 <button
+                  type="button"
                   onClick={() => void handleSave()}
                   disabled={saving}
-                  className="rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  className="pressable rounded-xl bg-accent-fill px-4 py-2 text-sm font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50"
                 >
-                  {saving ? 'Saving…' : 'Save trim'}
+                  {saving ? 'Saving…' : 'Save Trim'}
                 </button>
               </div>
             </div>

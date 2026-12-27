@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react'
+import { Keyboard, X } from 'lucide-react'
 import { buildAccelerator, formatAccelerator, isModifierOnly } from '../utils/accelerator'
 
 interface KeybindRecorderProps {
   value: string | null
   onSet: (accelerator: string | null) => Promise<{ ok: boolean; error?: string }>
   supported: boolean
+  placeholder?: string
 }
 
-export function KeybindRecorder({ value, onSet, supported }: KeybindRecorderProps) {
+export function KeybindRecorder({
+  value,
+  onSet,
+  supported,
+  placeholder = 'Click to record shortcut'
+}: KeybindRecorderProps) {
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -33,23 +40,20 @@ export function KeybindRecorder({ value, onSet, supported }: KeybindRecorderProp
       setRecording(false)
       setError(null)
       void onSet(attempt.accelerator).then((result) => {
-        if (!result.ok) setError(result.error ?? 'Could not set that shortcut.')
+        if (!result.ok) setError(result.error ?? 'Could not register that shortcut.')
       })
     }
 
-    // Capture phase on window: fires before this keydown can bubble to anything
-    // else (like the edit menu's own Escape-to-close handler), so recording
-    // safely swallows every key while active.
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [recording, onSet])
 
   if (!supported) {
     return (
-      <p className="rounded-lg border border-amber-700/40 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300">
-        Global shortcuts aren't available in this desktop session (common on Wayland). Use the Stream Deck /
-        command-line trigger in Settings instead.
-      </p>
+      <div className="rounded-xl border border-warn/30 bg-warn-soft px-3 py-2.5 text-xs leading-relaxed text-warn">
+        Global shortcuts aren't available in this desktop session (common on Wayland). Use the
+        Stream Deck or command-line trigger in Library &amp; Integrations instead.
+      </div>
     )
   }
 
@@ -57,29 +61,46 @@ export function KeybindRecorder({ value, onSet, supported }: KeybindRecorderProp
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={() => {
             setError(null)
             setRecording(true)
           }}
-          className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm font-mono transition-colors ${
+          className={`pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition-colors ${
             recording
-              ? 'animate-pulse border-accent bg-accent-soft/40 text-accent-glow'
-              : 'border-base-600 bg-base-950 text-slate-200 hover:border-base-500'
+              ? 'border-accent bg-accent-soft text-accent'
+              : 'border-line bg-surface-well text-ink-primary hover:border-line-strong'
           }`}
         >
-          {recording ? 'Press a key combo… (Esc to cancel)' : value ? formatAccelerator(value) : 'Click to record'}
+          <Keyboard className="h-4 w-4 shrink-0 opacity-75" strokeWidth={1.75} />
+          <span
+            className={`truncate ${
+              value || recording ? 'font-mono text-xs font-medium' : 'text-ink-muted'
+            }`}
+          >
+            {recording
+              ? 'Press keys… (Esc to cancel)'
+              : value
+                ? formatAccelerator(value)
+                : placeholder}
+          </span>
         </button>
         {value && !recording && (
           <button
-            onClick={() => void onSet(null)}
+            type="button"
+            onClick={() => {
+              setError(null)
+              void onSet(null)
+            }}
             title="Clear shortcut"
-            className="rounded-lg border border-base-600 px-2.5 py-2 text-xs text-slate-400 hover:border-red-400 hover:text-red-400"
+            aria-label="Clear shortcut"
+            className="pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted hover:border-danger hover:text-danger"
           >
-            ✕
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         )}
       </div>
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-danger">{error}</p>}
     </div>
   )
 }

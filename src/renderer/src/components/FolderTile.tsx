@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { ChevronRight, Folder as FolderIcon, RefreshCw, X } from 'lucide-react'
 import type { Folder } from '@shared/types'
 import { useSoundboardStore } from '../store/soundboard'
 import { useFolderDropTarget } from '../utils/dnd'
@@ -19,6 +20,10 @@ export function FolderTile({ folder, itemCount }: FolderTileProps) {
   const [syncing, setSyncing] = useState(false)
   const drop = useFolderDropTarget(folder.id)
 
+  useEffect(() => {
+    setDraft(folder.name)
+  }, [folder.name])
+
   function commit(): void {
     setEditing(false)
     const trimmed = draft.trim()
@@ -28,75 +33,97 @@ export function FolderTile({ folder, itemCount }: FolderTileProps) {
 
   return (
     <div
+      role="button"
+      tabIndex={0}
       {...drop.handlers}
       onClick={() => !editing && selectFolder(folder.id)}
-      className={`group relative flex cursor-pointer flex-col items-center gap-2.5 rounded-2xl border p-4 pt-5 text-center transition-all duration-150 ${
+      onKeyDown={(e) => {
+        if (editing) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          selectFolder(folder.id)
+        }
+      }}
+      className={`pressable group relative flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-3 transition-colors ${
         drop.over
-          ? 'border-accent bg-accent-soft/50 shadow-[0_0_0_1px_theme(colors.accent.DEFAULT)]'
-          : 'border-base-700 bg-base-850 hover:-translate-y-0.5 hover:border-base-600 hover:bg-base-800 hover:shadow-lg hover:shadow-black/20'
+          ? 'border-accent bg-accent-soft'
+          : 'border-line bg-surface hover:border-line-strong hover:bg-surface-hover'
       }`}
     >
-      {folder.sourcePath && (
-        <button
-          onClick={async (e) => {
-            e.stopPropagation()
-            setSyncing(true)
-            await syncFolder(folder.id)
-            setSyncing(false)
-          }}
-          disabled={syncing}
-          title="Sync from source folder"
-          className={`absolute left-2 top-2 hidden h-6 w-6 items-center justify-center rounded-full bg-base-700 text-xs text-slate-300 hover:bg-base-600 group-hover:flex ${
-            syncing ? 'flex animate-spin' : ''
-          }`}
-        >
-          ⟳
-        </button>
-      )}
-      <button
-        onClick={(e) => {
-          e.stopPropagation()
-          void removeFolder(folder.id)
-        }}
-        title="Remove folder (keeps its contents)"
-        className="absolute right-2 top-2 hidden h-6 w-6 items-center justify-center rounded-full bg-base-700 text-xs text-slate-300 hover:bg-red-500/80 hover:text-white group-hover:flex"
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-well text-accent">
+        <FolderIcon className="h-5 w-5" strokeWidth={1.75} />
+      </div>
+
+      <div className="min-w-0 flex-1">
+        {editing ? (
+          <input
+            autoFocus
+            value={draft}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter') commit()
+              if (e.key === 'Escape') {
+                setDraft(folder.name)
+                setEditing(false)
+              }
+            }}
+            className="w-full rounded bg-surface-well px-1.5 py-0.5 text-sm font-medium text-ink-primary outline-none ring-1 ring-accent"
+          />
+        ) : (
+          <div
+            onDoubleClick={(e) => {
+              e.stopPropagation()
+              setEditing(true)
+            }}
+            className="truncate text-sm font-medium text-ink-primary"
+            title="Double-click to rename"
+          >
+            {folder.name}
+          </div>
+        )}
+        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-muted">
+          <span className="font-mono tabular-nums">
+            {itemCount} {itemCount === 1 ? 'item' : 'items'}
+          </span>
+          {folder.sourcePath && <span>· Synced</span>}
+        </div>
+      </div>
+
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex shrink-0 items-center gap-0.5"
       >
-        ×
-      </button>
-
-      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-base-700/70 text-3xl">📁</div>
-
-      {editing ? (
-        <input
-          autoFocus
-          value={draft}
-          onClick={(e) => e.stopPropagation()}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commit()
-            if (e.key === 'Escape') {
-              setDraft(folder.name)
-              setEditing(false)
-            }
-          }}
-          className="w-full rounded bg-base-950 px-1.5 py-0.5 text-center text-sm text-slate-100 outline-none ring-1 ring-accent"
-        />
-      ) : (
-        <span
-          onDoubleClick={(e) => {
-            e.stopPropagation()
-            setEditing(true)
-          }}
-          className="line-clamp-2 w-full text-sm font-medium text-slate-200"
-          title="Double-click to rename"
+        {folder.sourcePath && (
+          <button
+            type="button"
+            onClick={async () => {
+              setSyncing(true)
+              await syncFolder(folder.id)
+              setSyncing(false)
+            }}
+            disabled={syncing}
+            title="Sync from source folder"
+            className="hidden h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-well hover:text-ink-primary group-hover:flex"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} strokeWidth={1.75} />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => void removeFolder(folder.id)}
+          title="Remove folder (keeps its contents)"
+          className="hidden h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-danger-soft hover:text-danger group-hover:flex"
         >
-          {folder.name}
-        </span>
-      )}
-      <span className="text-xs tabular-nums text-slate-500">
-        {itemCount} item{itemCount === 1 ? '' : 's'}
-      </span>
+          <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+        <ChevronRight
+          className="h-4 w-4 text-ink-muted group-hover:hidden"
+          strokeWidth={1.75}
+        />
+      </div>
     </div>
   )
 }
