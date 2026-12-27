@@ -14,6 +14,43 @@ export type NoiseSuppressionMode = 'none' | 'local' | 'local-light'
 /** Default for the noise suppression "Strength" slider (percent of processed signal in the mix). */
 export const DEFAULT_NOISE_SUPPRESSION_STRENGTH = 75
 
+/** What audio is captured by the rolling instant-clip buffer.
+ *  - desktop: system/headphone output monitor (what you hear — Discord friends, game audio, etc.)
+ *  - mic: your microphone only
+ *  - both: desktop output mixed with your microphone */
+export type ClipAudioSource = 'desktop' | 'mic' | 'both'
+
+export const DEFAULT_CLIP_DURATION_SECONDS = 30
+export const CLIP_DURATION_OPTIONS = [10, 15, 30, 60] as const
+
+export interface ClipStatus {
+  /** true while the rolling audio buffer is actively capturing */
+  active: boolean
+  /** configured maximum duration in seconds */
+  durationSeconds: number
+  /** why capture isn't running even though it's enabled, or null */
+  error: string | null
+}
+
+export interface ClipSavedEvent {
+  sound: Sound
+  durationSeconds: number
+}
+
+export interface SetClipKeybindResult {
+  keybind: string | null
+  clipEnabled: boolean
+  error?: string
+}
+
+export interface SaveClipResult {
+  sounds: Sound[]
+  folders: Folder[]
+  sound?: Sound
+  durationSeconds?: number
+  error?: string
+}
+
 export interface AudioDevice {
   /** pactl/pipewire node name, e.g. alsa_input.pci-..._Mic1__source */
   name: string
@@ -89,6 +126,17 @@ export interface Settings {
   /** id of the auto-created "Store" folder downloads land in; tracked by id (not name) so
    *  renaming that folder doesn't orphan future downloads. Null until the first download. */
   storeFolderId: string | null
+  /** global accelerator to save an instant audio clip of what just happened, or null */
+  clipKeybind: string | null
+  /** whether the rolling audio clip buffer is active; auto-enabled when a clip keybind is set */
+  clipEnabled: boolean
+  /** rolling instant-clip buffer length in seconds */
+  clipDurationSeconds: number
+  /** which audio source(s) the instant-clip buffer captures */
+  clipSource: ClipAudioSource
+  /** id of the auto-created "Clips" folder saved clips land in; tracked by id (not name) so
+   *  renaming that folder doesn't orphan future clips. Null until the first clip is saved. */
+  clipsFolderId: string | null
   /** app version that last opened this config; when it differs on launch, the config is
    *  backed up before any migration runs. Null for configs from before this was tracked. */
   lastRunVersion: string | null
@@ -104,6 +152,11 @@ export const DEFAULT_SETTINGS: Settings = {
   globalMicVolume: 1,
   globalHeadphoneVolume: 1,
   storeFolderId: null,
+  clipKeybind: null,
+  clipEnabled: false,
+  clipDurationSeconds: DEFAULT_CLIP_DURATION_SECONDS,
+  clipSource: 'desktop',
+  clipsFolderId: null,
   lastRunVersion: null
 }
 

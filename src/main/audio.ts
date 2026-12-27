@@ -161,10 +161,26 @@ function isUsableMicSource(name: string): boolean {
 }
 
 /** The system's current default input, or null if there is none / it isn't usable as a mic. */
-async function resolveDefaultSource(): Promise<string | null> {
+export async function resolveDefaultSource(): Promise<string | null> {
   try {
     const name = await pactl(['get-default-source'])
     return name && isUsableMicSource(name) ? name : null
+  } catch {
+    return null
+  }
+}
+
+/** The system's current default output sink, or null if there is none / it is our virtual sink. */
+export async function resolveDefaultSink(): Promise<string | null> {
+  try {
+    const name = await pactl(['get-default-sink'])
+    if (name && name !== VIRTUAL_SINK_NAME) return name
+  } catch {
+    // fall through
+  }
+  try {
+    const sinks = await listSinks()
+    return sinks[0]?.name ?? null
   } catch {
     return null
   }
@@ -361,8 +377,13 @@ let subscribeStopped = false
 /** Re-resolves the system default input whenever the audio server reports a change. Needed
  *  because `pactl set-default-source` doesn't alter the device list, so nothing else (e.g.
  *  Chromium's devicechange) would ever tell us the default moved. `onChange` fires only when the
- *  usable default actually changed, after the loopback (if any) has been re-pointed. */
-export function startDefaultSourceWatcher(onChange: (status: VirtualMicStatus) => void): void {
+ *  usable default actually changed, after the loopback (if any) has been re-pointed.
+ *  `onServerChange` (optional) fires on every debounced server change so listeners like the
+ *  instant-clip buffer can also follow default sink/source changes. */
+export function startDefaultSourceWatcher(
+  onChange: (status: VirtualMicStatus) => void,
+  onServerChange?: () => void
+): void {
   subscribeStopped = false
   onRoutingChanged = onChange
   let debounce: ReturnType<typeof setTimeout> | null = null
@@ -370,6 +391,7 @@ export function startDefaultSourceWatcher(onChange: (status: VirtualMicStatus) =
   const handleServerChange = (): void => {
     if (debounce) clearTimeout(debounce)
     debounce = setTimeout(async () => {
+      onServerChange?.()
       if (state.sinkModuleId === null) return
       const before = state.defaultSourceName
       await applyMicRouting().catch(() => {})

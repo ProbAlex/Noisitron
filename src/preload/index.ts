@@ -1,8 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AudioDevice,
+  ClipAudioSource,
+  ClipSavedEvent,
+  ClipStatus,
   Folder,
   NoiseSuppressionMode,
+  SaveClipResult,
+  SetClipKeybindResult,
   Settings,
   Sound,
   VirtualMicStatus,
@@ -83,6 +88,33 @@ const api = {
     preview: (mp3Path: string): Promise<Uint8Array> => ipcRenderer.invoke('store:preview', mp3Path),
     download: (result: StoreSearchResult): Promise<{ sounds: Sound[]; folders: Folder[]; sound: Sound }> =>
       ipcRenderer.invoke('store:download', result)
+  },
+  clip: {
+    status: (): Promise<ClipStatus> => ipcRenderer.invoke('clip:status'),
+    setKeybind: (accelerator: string | null): Promise<SetClipKeybindResult> =>
+      ipcRenderer.invoke('clip:setKeybind', accelerator),
+    setEnabled: (enabled: boolean): Promise<ClipStatus> =>
+      ipcRenderer.invoke('clip:setEnabled', enabled),
+    setDuration: (durationSeconds: number): Promise<ClipStatus> =>
+      ipcRenderer.invoke('clip:setDuration', durationSeconds),
+    setSource: (source: ClipAudioSource): Promise<ClipStatus> =>
+      ipcRenderer.invoke('clip:setSource', source),
+    saveNow: (): Promise<SaveClipResult> => ipcRenderer.invoke('clip:saveNow'),
+    onStatusChanged: (callback: (status: ClipStatus) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: ClipStatus): void => callback(status)
+      ipcRenderer.on('clip:statusChanged', listener)
+      return () => ipcRenderer.removeListener('clip:statusChanged', listener)
+    },
+    onSaved: (callback: (event: ClipSavedEvent) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, event: ClipSavedEvent): void => callback(event)
+      ipcRenderer.on('clip:saved', listener)
+      return () => ipcRenderer.removeListener('clip:saved', listener)
+    },
+    onError: (callback: (error: string) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, error: string): void => callback(error)
+      ipcRenderer.on('clip:error', listener)
+      return () => ipcRenderer.removeListener('clip:error', listener)
+    }
   },
   app: {
     getExecPath: (): Promise<string> => ipcRenderer.invoke('app:getExecPath'),

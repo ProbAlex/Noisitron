@@ -9,21 +9,26 @@ import {
   clipboard,
   Tray,
   Menu,
-  nativeImage
+  nativeImage,
+  Notification
 } from 'electron'
 import { join, extname, basename, dirname } from 'path'
 import { existsSync, promises as fs, watch as watchFs, type FSWatcher } from 'fs'
 import { randomUUID } from 'crypto'
 import Store from 'electron-store'
 import * as audio from './audio'
+import { audioClipper } from './clipper'
 import { searchMyInstants, fetchMyInstantsAudio } from './myinstants'
 import { moveSoundInList } from '../shared/ordering'
 import {
+  DEFAULT_CLIP_DURATION_SECONDS,
   DEFAULT_SETTINGS,
+  type ClipAudioSource,
   type Settings,
   type Sound,
   type Folder,
   type NoiseSuppressionMode,
+  type SaveClipResult,
   type StoreSearchResult
 } from '../shared/types'
 
@@ -154,12 +159,19 @@ function probeGlobalShortcutSupport(): void {
   globalShortcutsSupported = ok
 }
 
-/** Re-registers every sound's global hotkey. Call after any change to the sounds array. */
+/** Re-registers every sound's global hotkey and the instant-clip hotkey. Call after any change. */
 function syncShortcuts(): void {
   globalShortcut.unregisterAll()
   for (const sound of persistedSounds()) {
     if (!sound.keybind) continue
     globalShortcut.register(sound.keybind, () => sendPlayRequest(sound.id))
+  }
+  const clipKeybind = store.get('clipKeybind') ?? null
+  const clipEnabled = store.get('clipEnabled') ?? false
+  if (clipKeybind && clipEnabled) {
+    globalShortcut.register(clipKeybind, () => {
+      void saveAudioClip()
+    })
   }
 }
 
@@ -173,9 +185,13 @@ function resolveSoundForCli(value: string): Sound | undefined {
   return sounds.find((s) => s.name.toLowerCase().includes(lower))
 }
 
-/** Handles `--play=<id-or-name>`, the flag a Stream Deck button invokes the app with. */
+/** Handles `--play=<id-or-name>` and `--clip`, the flags a Stream Deck button or WM shortcut invokes. */
 function handleCliArgs(argv: string[]): void {
   for (const arg of argv) {
+    if (arg === '--clip') {
+      void saveAudioClip()
+      continue
+    }
     const match = /^--play=(.+)$/.exec(arg)
     if (!match) continue
     const sound = resolveSoundForCli(match[1])
@@ -222,6 +238,7 @@ async function copySoundFilesIntoLibrary(paths: string[], folderId: string | nul
 }
 
 const STORE_FOLDER_NAME = 'Store'
+const CLIPS_FOLDER_NAME = 'Clips'
 
 /** Finds (or creates) the folder store downloads land in, tracked by id rather than name -
  *  the user can freely rename/move/delete it like any normal folder and downloads still find
@@ -238,6 +255,94 @@ function getOrCreateStoreFolder(): Folder {
   store.set('folders', folders)
   store.set('storeFolderId', folder.id)
   return folder
+}
+
+/** Finds (or creates) the folder instant audio clips land in, tracked by id so renaming it
+ *  doesn't orphan future clips. */
+function getOrCreateClipsFolder(): Folder {
+  const existingId = store.get('clipsFolderId') ?? null
+  const folders = persistedFolders()
+  if (existingId) {
+    const existing = folders.find((f) => f.id === existingId)
+    if (existing) return existing
+  }
+  const folder: Folder = { id: randomUUID(), name: CLIPS_FOLDER_NAME, sourcePath: null, parentId: null }
+  folders.push(folder)
+  store.set('folders', folders)
+  store.set('clipsFolderId', folder.id)
+  return folder
+}
+
+function syncClipper() {
+  const source = store.get('clipSource') ?? 'desktop'
+  const safeSource: ClipAudioSource =
+    source === 'mic' || source === 'both' ? source : 'desktop'
+  const rawDuration = store.get('clipDurationSeconds') ?? DEFAULT_CLIP_DURATION_SECONDS
+  const safeDuration = Number.isFinite(rawDuration)
+    ? Math.max(5, Math.min(120, Math.round(rawDuration)))
+    : DEFAULT_CLIP_DURATION_SECONDS
+  return audioClipper.configure({
+    enabled: Boolean(store.get('clipEnabled') ?? false),
+    durationSeconds: safeDuration,
+    source: safeSource,
+    headphoneSinkName: store.get('headphoneSinkName') ?? null,
+    micSourceName: store.get('micSourceName') ?? null
+  })
+}
+
+async function saveAudioClip(): Promise<SaveClipResult> {
+  const capture = audioClipper.captureWav()
+  if ('error' in capture) {
+    mainWindow?.webContents.send('clip:error', capture.error)
+    return { sounds: persistedSounds(), folders: persistedFolders(), error: capture.error }
+  }
+
+  const folder = getOrCreateClipsFolder()
+  const id = randomUUID()
+  const destPath = join(getSoundsDir(), `${id}.wav`)
+  await fs.writeFile(destPath, capture.wav)
+
+  const timeLabel = new Date().toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  })
+  const sound: Sound = {
+    id,
+    name: `Clip ${timeLabel}`,
+    filePath: destPath,
+    ext: 'wav',
+    volume: 1,
+    folderId: folder.id,
+    emoji: '📼',
+    imagePath: null,
+    keybind: null,
+    sourcePath: null
+  }
+
+  const sounds = persistedSounds()
+  sounds.push(sound)
+  store.set('sounds', sounds)
+  notifyLibraryChanged()
+
+  const roundedSec = Math.max(1, Math.round(capture.durationSeconds))
+  mainWindow?.webContents.send('clip:saved', { sound, durationSeconds: capture.durationSeconds })
+
+  if ((!mainWindow || !mainWindow.isVisible() || !mainWindow.isFocused()) && Notification.isSupported()) {
+    const note = new Notification({
+      title: 'Noisitron — Clip Saved',
+      body: `Saved ${roundedSec}s audio clip to ${folder.name}`
+    })
+    note.on('click', showMainWindow)
+    note.show()
+  }
+
+  return {
+    sounds,
+    folders: persistedFolders(),
+    sound,
+    durationSeconds: capture.durationSeconds
+  }
 }
 
 async function downloadStoreSound(result: StoreSearchResult): Promise<Sound> {
@@ -409,6 +514,7 @@ function createTray(): void {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Show Noisitron', click: showMainWindow },
+      { label: 'Save Audio Clip', click: () => void saveAudioClip() },
       { type: 'separator' },
       {
         label: 'Quit',
@@ -437,6 +543,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('virtualMic:destroy', () => audio.destroyVirtualMic())
   ipcMain.handle('virtualMic:setMicSource', async (_e, sourceName: string | null) => {
     store.set('micSourceName', sourceName)
+    void syncClipper()
     return audio.setMicSource(sourceName)
   })
   ipcMain.handle('virtualMic:setNoiseSuppression', async (_e, mode: NoiseSuppressionMode) => {
@@ -457,6 +564,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('settings:get', () => store.store)
   ipcMain.handle('settings:setHeadphoneSink', (_e, sinkName: string | null) => {
     store.set('headphoneSinkName', sinkName)
+    void syncClipper()
   })
   ipcMain.handle('settings:setGlobalMicVolume', (_e, v: number) => {
     store.set('globalMicVolume', v)
@@ -686,6 +794,10 @@ function registerIpcHandlers(): void {
     if (conflict) {
       return { sounds, error: `Already bound to "${conflict.name}"` }
     }
+    const existingClipBind = store.get('clipKeybind') ?? null
+    if (existingClipBind && normalizeAccelerator(existingClipBind) === normalized) {
+      return { sounds, error: 'Already bound to "Instant clip"' }
+    }
 
     const testOk = globalShortcut.register(accelerator, () => {})
     if (testOk) globalShortcut.unregister(accelerator)
@@ -718,6 +830,58 @@ function registerIpcHandlers(): void {
     return fs.readFile(filePath)
   })
 
+  ipcMain.handle('clip:status', () => audioClipper.getStatus())
+  ipcMain.handle('clip:setKeybind', async (_e, accelerator: string | null) => {
+    const current = store.get('clipKeybind') ?? null
+    const currentEnabled = store.get('clipEnabled') ?? false
+    if (accelerator === null) {
+      store.set('clipKeybind', null)
+      syncShortcuts()
+      return { keybind: null, clipEnabled: currentEnabled }
+    }
+
+    const normalized = normalizeAccelerator(accelerator)
+    const conflict = persistedSounds().find(
+      (s) => s.keybind && normalizeAccelerator(s.keybind) === normalized
+    )
+    if (conflict) {
+      return { keybind: current, clipEnabled: currentEnabled, error: `Already bound to "${conflict.name}"` }
+    }
+
+    const testOk = globalShortcut.register(accelerator, () => {})
+    if (testOk) globalShortcut.unregister(accelerator)
+    if (!testOk) {
+      const error = globalShortcutsSupported
+        ? "That combination couldn't be registered — it may already be used by another app."
+        : "Global shortcuts aren't available in this desktop session (common on Wayland). Use the Stream Deck / command-line --clip trigger instead."
+      return { keybind: current, clipEnabled: currentEnabled, error }
+    }
+
+    store.set('clipKeybind', accelerator)
+    store.set('clipEnabled', true)
+    syncShortcuts()
+    await syncClipper()
+    return { keybind: accelerator, clipEnabled: true }
+  })
+  ipcMain.handle('clip:setEnabled', async (_e, enabled: boolean) => {
+    store.set('clipEnabled', Boolean(enabled))
+    syncShortcuts()
+    return syncClipper()
+  })
+  ipcMain.handle('clip:setDuration', async (_e, durationSeconds: number) => {
+    const safe = Number.isFinite(durationSeconds)
+      ? Math.max(5, Math.min(120, Math.round(durationSeconds)))
+      : DEFAULT_CLIP_DURATION_SECONDS
+    store.set('clipDurationSeconds', safe)
+    return syncClipper()
+  })
+  ipcMain.handle('clip:setSource', async (_e, source: ClipAudioSource) => {
+    const safe: ClipAudioSource = source === 'mic' || source === 'both' ? source : 'desktop'
+    store.set('clipSource', safe)
+    return syncClipper()
+  })
+  ipcMain.handle('clip:saveNow', () => saveAudioClip())
+
   ipcMain.handle('app:getExecPath', () => getInvocationCommand())
   ipcMain.handle('app:getCapabilities', () => ({ globalShortcuts: globalShortcutsSupported }))
   ipcMain.handle('app:openSoundsFolder', () => shell.openPath(getSoundsDir()))
@@ -743,6 +907,7 @@ app.on('before-quit', (e) => {
   // GPU/renderer processes; force-exit rather than leave a zombie process
   // once our pactl cleanup is done (or has had a fair chance to run).
   audio.stopDefaultSourceWatcher()
+  audioClipper.stop()
   const forceExit = setTimeout(() => app.exit(0), 4000)
   audio
     .destroyVirtualMic()
@@ -755,15 +920,16 @@ app.on('before-quit', (e) => {
 
 app.on('will-quit', () => {
   audio.stopDefaultSourceWatcher()
+  audioClipper.stop()
   globalShortcut.unregisterAll()
   for (const id of [...folderWatchers.keys()]) unwatchFolder(id)
 })
 
-/** A launch whose only purpose is to play a sound in the (possibly not-yet-running) app -
- *  e.g. a Stream Deck button - shouldn't pop the GUI window up over whatever the user is
- *  doing. A bare launch (no flags) still opens normally. */
-function hasPlayFlag(argv: string[]): boolean {
-  return argv.some((a) => a.startsWith('--play='))
+/** A launch whose only purpose is to trigger an action in the (possibly not-yet-running) app -
+ *  e.g. a Stream Deck button or WM shortcut - shouldn't pop the GUI window up over whatever the
+ *  user is doing. A bare launch (no flags) still opens normally. */
+function hasBackgroundFlag(argv: string[]): boolean {
+  return argv.some((a) => a.startsWith('--play=') || a === '--clip')
 }
 
 app.whenReady().then(async () => {
@@ -780,7 +946,7 @@ app.whenReady().then(async () => {
 
   app.on('second-instance', (_e, argv) => {
     handleCliArgs(argv)
-    if (!hasPlayFlag(argv)) showMainWindow()
+    if (!hasBackgroundFlag(argv)) showMainWindow()
   })
 
   store = new Store<Settings>({ defaults: DEFAULT_SETTINGS })
@@ -801,10 +967,16 @@ app.whenReady().then(async () => {
   })
 
   registerIpcHandlers()
-  createWindow(hasPlayFlag(process.argv))
-  // Keeps "System default" microphone honest: re-points the loopback (or tells the renderer, in
-  // local noise-suppression mode) whenever the OS default input changes.
-  audio.startDefaultSourceWatcher((status) => mainWindow?.webContents.send('virtualMic:statusChanged', status))
+  createWindow(hasBackgroundFlag(process.argv))
+  audioClipper.setStatusChangeListener((status) => {
+    mainWindow?.webContents.send('clip:statusChanged', status)
+  })
+  // Keeps "System default" microphone and instant-clip monitor honest whenever the OS default changes.
+  audio.startDefaultSourceWatcher(
+    (status) => mainWindow?.webContents.send('virtualMic:statusChanged', status),
+    () => void audioClipper.refreshDevices()
+  )
+  void syncClipper()
   createTray()
   probeGlobalShortcutSupport()
   syncShortcuts()

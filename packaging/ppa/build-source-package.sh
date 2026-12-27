@@ -20,7 +20,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "Downloading noisitron_${VERSION}_amd64.deb from the GitHub release..."
-curl -sSL -o "$WORK/noisitron_${VERSION}_amd64.deb" \
+curl -fsSL -o "$WORK/noisitron_${VERSION}_amd64.deb" \
   "https://github.com/ProbAlex/Noisitron/releases/download/v${VERSION}/noisitron_${VERSION}_amd64.deb"
 
 echo "Extracting its payload..."

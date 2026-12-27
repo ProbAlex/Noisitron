@@ -3,13 +3,20 @@ name: Release
 # Runs on every push to main. Most pushes are no-ops here: a release only
 # actually happens when package.json's version doesn't yet have a matching
 # git tag - so "bump the version and merge to main" is the entire release
-# trigger, everything downstream (GitHub release, AUR, the PPA) fires
-# automatically off of that. COPR and OBS aren't triggered from here at all -
-# both are wired up as native GitHub repo webhooks (Settings > Webhooks),
-# scoped to the `release` event, pointed directly at each service's own
-# trigger URL. Tried curling those URLs from a job here first; both actually
-# expect a real signed GitHub webhook delivery (COPR's even 500'd on a bare
-# curl), not just a bare hit, so GitHub has to be the one calling them.
+# trigger, everything downstream (GitHub release, AUR, the PPA, COPR, OBS)
+# fires automatically off of that.
+#
+# OBS is triggered by a native GitHub `release` webhook (fires right when
+# `gh release create` publishes the release), so `packaging/obs/noisitron.spec`
+# is bumped in `check-version` *before* `build-linux` publishes the release.
+#
+# COPR's native GitHub webhook only triggers on `push` events (not `release`),
+# and COPR's rpkg immediately downloads `Source0` for whatever `Version:` is in
+# `packaging/copr/noisitron.spec` on `main`. Previously `check-version` bumped
+# COPR's spec *before* `build-linux` ran, so COPR raced ahead, got a 404 on the
+# not-yet-published `.deb`, and failed on every release. Instead, `publish-copr`
+# bumps `packaging/copr/noisitron.spec` and pushes to `main` *after* `build-linux`
+# publishes the release and its `.deb` URL is live (HTTP 200).
 #
 # The build-linux job is pinned to ubuntu-24.04 (NOT ubuntu-latest) specifically because
 # the rpm/deb packaging toolchain electron-builder bundles (fpm) is only compatible with
@@ -64,18 +71,16 @@ jobs:
           git tag "v${{ steps.version.outputs.version }}"
           git push origin "v${{ steps.version.outputs.version }}"
 
-      # COPR's rpkg build and OBS's obs_scm service both clone whatever's on main and read
-      # Version: straight out of these spec files - unlike PKGBUILD (patched in publish-aur),
-      # nothing else bumps these, so without this they'd silently keep building the version
-      # that happened to be current when the spec was last hand-edited. debian/changelog is
-      # the same story for the PPA: dpkg-buildpackage reads the version straight out of its
-      # top entry, not from anywhere else - confirmed the hard way when a real 0.4.0 release
-      # built and uploaded as "0.3.0-1" because this file was never actually touched.
-      - name: Bump COPR/OBS/PPA version-tracking files
+      # OBS's obs_scm service clones `main` when the `release` webhook fires, so its spec
+      # must have the new Version: *before* `build-linux` runs `gh release create`.
+      # debian/changelog is the same story for the PPA: dpkg-buildpackage reads the version
+      # straight out of its top entry. COPR's spec is intentionally bumped *after* the release
+      # is published (in `publish-copr`) so its `push` webhook never races ahead of the `.deb`.
+      - name: Bump OBS/PPA version-tracking files
         if: steps.version.outputs.is_new == 'true'
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          sed -i "s/^\(Version:[[:space:]]*\).*/\1$VERSION/" packaging/copr/noisitron.spec packaging/obs/noisitron.spec
+          sed -i "s/^\(Version:[[:space:]]*\).*/\1$VERSION/" packaging/obs/noisitron.spec
 
           {
             echo "noisitron ($VERSION-1) noble; urgency=medium"
@@ -88,8 +93,8 @@ jobs:
           } > /tmp/changelog.new
           mv /tmp/changelog.new packaging/ppa/debian/changelog
 
-          git add packaging/copr/noisitron.spec packaging/obs/noisitron.spec packaging/ppa/debian/changelog
-          git commit -m "Bump COPR/OBS/PPA version-tracking files to $VERSION" || true
+          git add packaging/obs/noisitron.spec packaging/ppa/debian/changelog
+          git commit -m "Bump OBS/PPA version-tracking files to $VERSION" || true
           git push origin main
 
   build-linux:
@@ -156,13 +161,13 @@ jobs:
       - name: Update PKGBUILD/.SRCINFO for this version
         run: |
           VERSION="${{ needs.check-version.outputs.version }}"
-          curl -sSL -o /tmp/noisitron.deb \
+          curl -fsSL -o /tmp/noisitron.deb \
             "https://github.com/${{ github.repository }}/releases/download/v${VERSION}/noisitron_${VERSION}_amd64.deb"
           SHA="$(sha256sum /tmp/noisitron.deb | cut -d' ' -f1)"
           sed -i "s/^pkgver=.*/pkgver=$VERSION/" packaging/aur/PKGBUILD
           sed -i "s/^sha256sums=.*/sha256sums=('$SHA')/" packaging/aur/PKGBUILD
           sed -i "s/^\(\s*pkgver = \).*/\1$VERSION/" packaging/aur/.SRCINFO
-          sed -i "s/^\(\s*source = \).*/\1https:\/\/github.com\/${{ github.repository }}\/releases\/download\/v$VERSION\/noisitron_${VERSION}_amd64.deb/" packaging/aur/.SRCINFO
+          sed -i "s|^\(\s*source = \).*|\1https://github.com/${{ github.repository }}/releases/download/v$VERSION/noisitron_${VERSION}_amd64.deb|" packaging/aur/.SRCINFO
           sed -i "s/^\(\s*sha256sums = \).*/\1$SHA/" packaging/aur/.SRCINFO
 
       - uses: KSXGitHub/github-actions-deploy-aur@v4
@@ -212,3 +217,44 @@ jobs:
           cd ..
           debsign -k"$KEYID" "noisitron_${VERSION}-1_source.changes"
           dput ppa:leafyalex/ppa-noisitron "noisitron_${VERSION}-1_source.changes"
+
+  publish-copr:
+    needs: [check-version, build-linux]
+    if: needs.check-version.outputs.is_new == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Wait for release .deb asset to be reachable
+        run: |
+          VERSION="${{ needs.check-version.outputs.version }}"
+          URL="https://github.com/${{ github.repository }}/releases/download/v${VERSION}/noisitron_${VERSION}_amd64.deb"
+          for i in $(seq 1 12); do
+            if curl -fsSLI "$URL" >/dev/null; then
+              echo "Release asset is live: $URL"
+              exit 0
+            fi
+            echo "Waiting for release asset ($i/12)..."
+            sleep 5
+          done
+          echo "Release asset was not reachable in time: $URL" >&2
+          exit 1
+
+      # Pushing the COPR spec bump *after* the GitHub release is live fires the repo's
+      # native GitHub `push` webhook to COPR at the exact moment Source0 actually exists.
+      - name: Bump COPR spec and trigger rebuild
+        run: |
+          VERSION="${{ needs.check-version.outputs.version }}"
+          sed -i "s/^\(Version:[[:space:]]*\).*/\1$VERSION/" packaging/copr/noisitron.spec
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packaging/copr/noisitron.spec
+          if git diff --cached --quiet; then
+            echo "COPR spec already at $VERSION"
+          else
+            git commit -m "Bump COPR spec to $VERSION"
+            git push origin main
+          fi

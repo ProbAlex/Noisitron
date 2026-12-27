@@ -1,18 +1,32 @@
 import { create } from 'zustand'
 import type {
   AudioDevice,
+  ClipAudioSource,
+  ClipStatus,
   Folder,
   NoiseSuppressionMode,
   Sound,
   StoreSearchResult,
   VirtualMicStatus
 } from '@shared/types'
-import { DEFAULT_NOISE_SUPPRESSION_STRENGTH, VIRTUAL_MIC_SINK_DESCRIPTION } from '@shared/types'
+import {
+  DEFAULT_CLIP_DURATION_SECONDS,
+  DEFAULT_NOISE_SUPPRESSION_STRENGTH,
+  VIRTUAL_MIC_SINK_DESCRIPTION
+} from '@shared/types'
 import { moveSoundInList } from '@shared/ordering'
 import { soundPlayer } from '../audio/player'
 import { findOutputDeviceId } from '../audio/deviceMatch'
 
 const volumeSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+let clipToastTimer: ReturnType<typeof setTimeout> | null = null
+
+export interface ClipToast {
+  message: string
+  soundId?: string
+  folderId?: string | null
+  isError?: boolean
+}
 
 interface SoundboardState {
   ready: boolean
@@ -34,6 +48,13 @@ interface SoundboardState {
 
   micStatus: VirtualMicStatus | null
   activeSoundIds: Set<string>
+
+  clipKeybind: string | null
+  clipEnabled: boolean
+  clipDurationSeconds: number
+  clipSource: ClipAudioSource
+  clipStatus: ClipStatus | null
+  clipToast: ClipToast | null
 
   globalShortcutsSupported: boolean
 
@@ -86,6 +107,13 @@ interface SoundboardState {
   setGlobalMicVolume: (v: number) => void
   setGlobalHeadphoneVolume: (v: number) => void
   setMicInputVolumePercent: (percent: number) => Promise<void>
+
+  setClipKeybind: (accelerator: string | null) => Promise<{ ok: boolean; error?: string }>
+  setClipEnabled: (enabled: boolean) => Promise<void>
+  setClipDuration: (durationSeconds: number) => Promise<void>
+  setClipSource: (source: ClipAudioSource) => Promise<void>
+  saveClipNow: () => Promise<void>
+  dismissClipToast: () => void
 }
 
 export const useSoundboardStore = create<SoundboardState>((set, get) => ({
@@ -108,6 +136,13 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
 
   micStatus: null,
   activeSoundIds: new Set(),
+
+  clipKeybind: null,
+  clipEnabled: false,
+  clipDurationSeconds: DEFAULT_CLIP_DURATION_SECONDS,
+  clipSource: 'desktop',
+  clipStatus: null,
+  clipToast: null,
 
   globalShortcutsSupported: true,
 
@@ -157,6 +192,31 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
       void get().refreshDevices()
     })
 
+    window.api.clip.onStatusChanged((clipStatus) => set({ clipStatus }))
+    window.api.clip.onSaved(({ sound, durationSeconds }) => {
+      if (clipToastTimer) clearTimeout(clipToastTimer)
+      const sec = Math.max(1, Math.round(durationSeconds))
+      set({
+        clipToast: {
+          message: `Saved ${sec}s audio clip`,
+          soundId: sound.id,
+          folderId: sound.folderId
+        }
+      })
+      clipToastTimer = setTimeout(() => {
+        clipToastTimer = null
+        set({ clipToast: null })
+      }, 6000)
+    })
+    window.api.clip.onError((error) => {
+      if (clipToastTimer) clearTimeout(clipToastTimer)
+      set({ clipToast: { message: error, isError: true } })
+      clipToastTimer = setTimeout(() => {
+        clipToastTimer = null
+        set({ clipToast: null })
+      }, 5000)
+    })
+
     soundPlayer.setActiveChangeListener((ids) => set({ activeSoundIds: ids }))
 
     try {
@@ -171,11 +231,12 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
       void get().refreshDevices()
     })
 
-    const [settings, sourceDevices, sinkDevices, capabilities] = await Promise.all([
+    const [settings, sourceDevices, sinkDevices, capabilities, clipStatus] = await Promise.all([
       window.api.settings.get(),
       window.api.devices.listSources(),
       window.api.devices.listSinks(),
-      window.api.app.getCapabilities()
+      window.api.app.getCapabilities(),
+      window.api.clip.status()
     ])
 
     soundPlayer.setGlobalMicVolume(settings.globalMicVolume)
@@ -190,6 +251,11 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
       headphoneSinkName: settings.headphoneSinkName,
       globalMicVolume: settings.globalMicVolume,
       globalHeadphoneVolume: settings.globalHeadphoneVolume,
+      clipKeybind: settings.clipKeybind ?? null,
+      clipEnabled: settings.clipEnabled ?? false,
+      clipDurationSeconds: settings.clipDurationSeconds ?? DEFAULT_CLIP_DURATION_SECONDS,
+      clipSource: settings.clipSource ?? 'desktop',
+      clipStatus,
       sourceDevices,
       sinkDevices,
       globalShortcutsSupported: capabilities.globalShortcuts
@@ -390,5 +456,44 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   setMicInputVolumePercent: async (percent) => {
     const status = await window.api.virtualMic.setMicVolume(percent)
     set({ micStatus: status })
+  },
+
+  setClipKeybind: async (accelerator) => {
+    const result = await window.api.clip.setKeybind(accelerator)
+    set({ clipKeybind: result.keybind, clipEnabled: result.clipEnabled })
+    const clipStatus = await window.api.clip.status()
+    set({ clipStatus })
+    return { ok: !result.error, error: result.error }
+  },
+
+  setClipEnabled: async (enabled) => {
+    set({ clipEnabled: enabled })
+    const clipStatus = await window.api.clip.setEnabled(enabled)
+    set({ clipStatus })
+  },
+
+  setClipDuration: async (durationSeconds) => {
+    set({ clipDurationSeconds: durationSeconds })
+    const clipStatus = await window.api.clip.setDuration(durationSeconds)
+    set({ clipStatus })
+  },
+
+  setClipSource: async (source) => {
+    set({ clipSource: source })
+    const clipStatus = await window.api.clip.setSource(source)
+    set({ clipStatus })
+  },
+
+  saveClipNow: async () => {
+    const result = await window.api.clip.saveNow()
+    set({ sounds: result.sounds, folders: result.folders })
+  },
+
+  dismissClipToast: () => {
+    if (clipToastTimer) {
+      clearTimeout(clipToastTimer)
+      clipToastTimer = null
+    }
+    set({ clipToast: null })
   }
 }))
