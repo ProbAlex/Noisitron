@@ -22,16 +22,17 @@ Noisitron creates a virtual PulseAudio/PipeWire microphone. Anything you trigger
 
 ## Features
 
-- Virtual mic routing over PulseAudio/PipeWire, with independent mic/headphone volume control
-- Follows your system default microphone automatically, with optional on-device noise suppression (RNNoise) - nothing leaves your machine. Pick "Local" for maximum noise removal or "Local light" for a more natural voice, and tune it with the strength slider
-- Nested folders — organize sounds into folders inside folders, browsed like a file manager
-- Drag and drop — reorder sounds within a folder, or drag them onto a folder (tile, sidebar, or breadcrumb) to move them
-- Global keybinds, plus CLI/Stream Deck triggering (`noisitron --play <sound>`, `noisitron --clip`)
+- Virtual mic routing over PulseAudio/PipeWire, with independent mic/headphone volume controls and 1-click mute buttons
+- Follows your system default microphone automatically, with optional on-device noise suppression (RNNoise) — nothing leaves your machine. Pick **Strong** for maximum noise removal or **Natural** for a lighter touch, and tune it with the strength slider
 - Instant audio clip — set a keybind in Settings to clip the last 10–60 seconds of desktop and/or mic audio straight into your Clips folder, ready to trim and play back
-- Per-sound volume, custom emoji or image icon, and a built-in waveform trim editor
-- Built-in sound store — search and download clips from MyInstants directly into your library
-- Runs in the background — closing the window (or the CLI/keybind path) just minimizes to tray, so triggers keep working without the GUI open
-- Folder sync — re-importing picks up new files added to a source folder since last time, automatically
+- Favorites view with independent drag-and-drop ordering, plus nested folders with drag-and-drop folder and sound reordering
+- Instant library search (`/` or `Ctrl+K`) and drag-and-drop audio file importing straight from your file manager
+- Global keybinds (including an optional Stop All panic shortcut), plus CLI/Stream Deck triggering (`noisitron --play <sound>`, `noisitron --clip`, `noisitron --stop`)
+- Per-sound volume, custom emoji or image icon, overlap vs single-sound playback mode, and a built-in waveform trim editor with live playhead preview
+- Built-in Sound Store — search, preview, and download clips from MyInstants directly into your library
+- Customizable themes — switch between Purple, Magic Blue, Fire Red, Yellow Earth, Leaf Mint Green, and Studio Orange (in Dark, Light, or System mode) from the collapsible sidebar palette or Settings
+- Categorized Settings and tray-resident background mode (configurable close-to-tray and start-minimized behavior)
+- Folder sync — live-watches imported source folders and automatically picks up newly added audio files
 
 ## Installation
 

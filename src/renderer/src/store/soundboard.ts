@@ -193,7 +193,7 @@ function normalizePalette(value: unknown): ColorPalette {
 
 export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   ready: false,
-  appVersion: '0.8.0-beta.4',
+  appVersion: '0.8.0',
   errorMessage: null,
 
   activeView: 'board',
