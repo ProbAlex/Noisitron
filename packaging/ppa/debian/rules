@@ -13,8 +13,15 @@ override_dh_auto_install:
 	install -d debian/noisitron
 	tar xf ../noisitron_$(DEB_VERSION).orig.tar.gz -C debian/noisitron --strip-components=1
 
+override_dh_dwz:
+	# Prebuilt Electron/Chromium binaries carry DWARF-5 sections (.debug_addr)
+	# that Ubuntu noble's dwz cannot process.
+
 override_dh_strip:
 	# The prebuilt Electron/Chromium binaries in here aren't ours to strip.
+
+override_dh_makeshlibs:
+	# Don't advertise Electron's bundled private .so libraries as system shlibs.
 
 override_dh_shlibdeps:
 	# Auto-detected shlibdeps would try (and mostly fail) to resolve deps for
