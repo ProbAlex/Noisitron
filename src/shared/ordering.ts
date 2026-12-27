@@ -68,3 +68,45 @@ export function moveFolderInList(
   if (beforeIndex === -1) return [...rest, moved]
   return [...rest.slice(0, beforeIndex), moved, ...rest.slice(beforeIndex)]
 }
+
+/** Returns currently-favorited sounds sorted by the user's independent `favoriteOrder` list,
+ *  gracefully ignoring stale IDs and appending any newly-favorited sounds not yet listed. */
+export function getOrderedFavorites(sounds: Sound[], favoriteOrder: string[]): Sound[] {
+  const favById = new Map<string, Sound>()
+  for (const s of sounds) {
+    if (s.favorite) favById.set(s.id, s)
+  }
+
+  const ordered: Sound[] = []
+  const seen = new Set<string>()
+  for (const id of favoriteOrder) {
+    if (seen.has(id)) continue
+    const sound = favById.get(id)
+    if (!sound) continue
+    seen.add(id)
+    ordered.push(sound)
+  }
+  for (const s of sounds) {
+    if (s.favorite && !seen.has(s.id)) {
+      seen.add(s.id)
+      ordered.push(s)
+    }
+  }
+  return ordered
+}
+
+/** Reorders one favorited sound ID within `favoriteOrder` without changing `sounds` or folders. */
+export function moveFavoriteInList(
+  sounds: Sound[],
+  favoriteOrder: string[],
+  id: string,
+  beforeId: string | null
+): string[] {
+  const currentIds = getOrderedFavorites(sounds, favoriteOrder).map((s) => s.id)
+  if (!currentIds.includes(id)) return currentIds
+
+  const rest = currentIds.filter((x) => x !== id)
+  const beforeIndex = beforeId && beforeId !== id ? rest.indexOf(beforeId) : -1
+  if (beforeIndex === -1) return [...rest, id]
+  return [...rest.slice(0, beforeIndex), id, ...rest.slice(beforeIndex)]
+}

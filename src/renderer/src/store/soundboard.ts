@@ -18,7 +18,12 @@ import {
   DEFAULT_NOISE_SUPPRESSION_STRENGTH,
   VIRTUAL_MIC_SINK_DESCRIPTION
 } from '@shared/types'
-import { moveFolderInList, moveSoundInList } from '@shared/ordering'
+import {
+  getOrderedFavorites,
+  moveFavoriteInList,
+  moveFolderInList,
+  moveSoundInList
+} from '@shared/ordering'
 import { soundPlayer } from '../audio/player'
 import { findOutputDeviceId } from '../audio/deviceMatch'
 
@@ -49,6 +54,7 @@ interface SoundboardState {
 
   sounds: Sound[]
   folders: Folder[]
+  favoriteOrder: string[]
   selectedFolderId: string | null
 
   sourceDevices: AudioDevice[]
@@ -97,6 +103,7 @@ interface SoundboardState {
   draggingFolderId: string | null
   setDraggingFolderId: (id: string | null) => void
   moveFolder: (id: string, parentId: string | null, beforeId: string | null) => Promise<void>
+  moveFavorite: (id: string, beforeId: string | null) => Promise<void>
 
   inspectedSoundId: string | null
   openInspector: (soundId: string) => void
@@ -186,7 +193,7 @@ function normalizePalette(value: unknown): ColorPalette {
 
 export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   ready: false,
-  appVersion: '0.8.0-beta.3',
+  appVersion: '0.8.0-beta.4',
   errorMessage: null,
 
   activeView: 'board',
@@ -207,6 +214,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
 
   sounds: [],
   folders: [],
+  favoriteOrder: [],
   selectedFolderId: null,
 
   sourceDevices: [],
@@ -275,6 +283,13 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     set((state) => ({ folders: moveFolderInList(state.folders, id, parentId, beforeId) }))
     const folders = await window.api.folders.move(id, parentId, beforeId)
     set({ folders })
+  },
+  moveFavorite: async (id, beforeId) => {
+    set((state) => ({
+      favoriteOrder: moveFavoriteInList(state.sounds, state.favoriteOrder, id, beforeId)
+    }))
+    const favoriteOrder = await window.api.favorites.move(id, beforeId)
+    set({ favoriteOrder })
   },
 
   inspectedSoundId: null,
@@ -368,6 +383,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
       appVersion,
       sounds: settings.sounds,
       folders: settings.folders,
+      favoriteOrder: Array.isArray(settings.favoriteOrder) ? settings.favoriteOrder : [],
       micSourceName: settings.micSourceName,
       noiseSuppression: settings.noiseSuppression ?? 'none',
       noiseSuppressionStrength: settings.noiseSuppressionStrength ?? DEFAULT_NOISE_SUPPRESSION_STRENGTH,
@@ -478,6 +494,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     const sounds = await window.api.sounds.remove(id)
     set((s) => ({
       sounds,
+      favoriteOrder: s.favoriteOrder.filter((x) => x !== id),
       inspectedSoundId: s.inspectedSoundId === id ? null : s.inspectedSoundId
     }))
   },
@@ -503,11 +520,15 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     const current = get().sounds.find((s) => s.id === id)
     if (!current) return
     const next = !current.favorite
-    set((state) => ({
-      sounds: state.sounds.map((s) => (s.id === id ? { ...s, favorite: next } : s))
-    }))
-    const sounds = await window.api.sounds.setFavorite(id, next)
-    set({ sounds })
+    set((state) => {
+      const sounds = state.sounds.map((s) => (s.id === id ? { ...s, favorite: next } : s))
+      const favoriteOrder = next
+        ? getOrderedFavorites(sounds, state.favoriteOrder).map((s) => s.id)
+        : state.favoriteOrder.filter((x) => x !== id)
+      return { sounds, favoriteOrder }
+    })
+    const result = await window.api.sounds.setFavorite(id, next)
+    set({ sounds: result.sounds, favoriteOrder: result.favoriteOrder })
   },
 
   renameSound: (id, name) => {

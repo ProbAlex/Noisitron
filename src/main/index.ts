@@ -19,7 +19,13 @@ import Store from 'electron-store'
 import * as audio from './audio'
 import { audioClipper } from './clipper'
 import { searchMyInstants, fetchMyInstantsAudio } from './myinstants'
-import { moveFolderInList, moveSoundInList, isFolderDescendantOrSelf } from '../shared/ordering'
+import {
+  getOrderedFavorites,
+  moveFavoriteInList,
+  moveFolderInList,
+  moveSoundInList,
+  isFolderDescendantOrSelf
+} from '../shared/ordering'
 import {
   DEFAULT_CLIP_DURATION_SECONDS,
   DEFAULT_SETTINGS,
@@ -83,6 +89,11 @@ function persistedSounds(): Sound[] {
 
 function persistedFolders(): Folder[] {
   return store.get('folders') ?? []
+}
+
+function persistedFavoriteOrder(): string[] {
+  const raw = store.get('favoriteOrder')
+  return Array.isArray(raw) ? raw : []
 }
 
 /** On the first launch of a new app version, snapshot the config file next to itself
@@ -684,7 +695,24 @@ function registerIpcHandlers(): void {
     const target = sounds.find((s) => s.id === id)
     if (target) target.favorite = Boolean(favorite)
     store.set('sounds', sounds)
-    return sounds
+
+    let favoriteOrder = getOrderedFavorites(sounds, persistedFavoriteOrder()).map((s) => s.id)
+    if (!favorite) {
+      favoriteOrder = favoriteOrder.filter((x) => x !== id)
+    }
+    store.set('favoriteOrder', favoriteOrder)
+    return { sounds, favoriteOrder }
+  })
+
+  ipcMain.handle('favorites:move', (_e, id: string, beforeId: string | null) => {
+    const favoriteOrder = moveFavoriteInList(
+      persistedSounds(),
+      persistedFavoriteOrder(),
+      id,
+      beforeId
+    )
+    store.set('favoriteOrder', favoriteOrder)
+    return favoriteOrder
   })
 
   ipcMain.handle('sounds:importFolder', async (_e, parentId: string | null) => {
@@ -802,6 +830,8 @@ function registerIpcHandlers(): void {
     }
     const updated = sounds.filter((s) => s.id !== id)
     store.set('sounds', updated)
+    const favoriteOrder = persistedFavoriteOrder().filter((x) => x !== id)
+    store.set('favoriteOrder', favoriteOrder)
     syncShortcuts()
     return updated
   })

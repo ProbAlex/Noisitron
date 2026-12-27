@@ -10,6 +10,7 @@ import {
   Star,
   Upload
 } from 'lucide-react'
+import { getOrderedFavorites } from '@shared/ordering'
 import { useSoundboardStore } from '../store/soundboard'
 import { SoundTile } from './SoundTile'
 import { FolderTile } from './FolderTile'
@@ -59,6 +60,9 @@ function DiscordQuickTip() {
 export function SoundGrid() {
   const sounds = useSoundboardStore((s) => s.sounds)
   const folders = useSoundboardStore((s) => s.folders)
+  const favoriteOrder = useSoundboardStore((s) => s.favoriteOrder)
+  const moveFavorite = useSoundboardStore((s) => s.moveFavorite)
+  const setDraggingSoundId = useSoundboardStore((s) => s.setDraggingSoundId)
   const activeView = useSoundboardStore((s) => s.activeView)
   const selectedFolderId = useSoundboardStore((s) => s.selectedFolderId)
   const searchQuery = useSoundboardStore((s) => s.searchQuery)
@@ -126,11 +130,17 @@ export function SoundGrid() {
     gridDrop.handlers.onDrop(e)
   }
 
-  // Favorites view
+  // Favorites view — independently ordered via `favoriteOrder`
   if (activeView === 'favorites') {
-    const favorites = sounds.filter(
-      (s) => s.favorite && (!isSearching || s.name.toLowerCase().includes(trimmedQuery))
-    )
+    const orderedFavorites = getOrderedFavorites(sounds, favoriteOrder)
+    const favorites = isSearching
+      ? orderedFavorites.filter(
+          (s) =>
+            s.name.toLowerCase().includes(trimmedQuery) ||
+            (s.keybind && s.keybind.toLowerCase().includes(trimmedQuery))
+        )
+      : orderedFavorites
+
     if (favorites.length === 0) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
@@ -168,20 +178,37 @@ export function SoundGrid() {
 
     return (
       <div
-        className="grid gap-3"
-        style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${padMinWidth}, 1fr))` }}
+        onDragOver={(e) => {
+          if (isSearching || !useSoundboardStore.getState().draggingSoundId) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+        }}
+        onDrop={(e) => {
+          const dragging = useSoundboardStore.getState().draggingSoundId
+          if (isSearching || !dragging) return
+          e.preventDefault()
+          setDraggingSoundId(null)
+          void moveFavorite(dragging, null)
+        }}
+        className="min-h-full pb-4"
       >
-        {favorites.map((sound) => (
-          <SoundTile
-            key={sound.id}
-            sound={sound}
-            playing={activeSoundIds.has(sound.id)}
-            nextSoundId={null}
-            padSize={padSize}
-            showKeybindBadges={showKeybindBadges}
-            draggableEnabled={false}
-          />
-        ))}
+        <div
+          className="grid gap-3"
+          style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${padMinWidth}, 1fr))` }}
+        >
+          {favorites.map((sound, i) => (
+            <SoundTile
+              key={sound.id}
+              sound={sound}
+              playing={activeSoundIds.has(sound.id)}
+              nextSoundId={favorites[i + 1]?.id ?? null}
+              padSize={padSize}
+              showKeybindBadges={showKeybindBadges}
+              draggableEnabled={!isSearching}
+              onReorder={(draggingId, beforeId) => void moveFavorite(draggingId, beforeId)}
+            />
+          ))}
+        </div>
       </div>
     )
   }

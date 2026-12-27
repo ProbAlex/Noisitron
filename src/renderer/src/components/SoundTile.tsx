@@ -12,6 +12,8 @@ interface SoundTileProps {
   padSize: PadSizePreference
   showKeybindBadges: boolean
   draggableEnabled?: boolean
+  /** Optional custom reorder callback (used in Favorites so reordering never affects folder order). */
+  onReorder?: (draggingId: string, beforeId: string | null) => void
 }
 
 export function SoundTile({
@@ -20,7 +22,8 @@ export function SoundTile({
   nextSoundId,
   padSize,
   showKeybindBadges,
-  draggableEnabled = true
+  draggableEnabled = true,
+  onReorder
 }: SoundTileProps) {
   const playSound = useSoundboardStore((s) => s.playSound)
   const stopSound = useSoundboardStore((s) => s.stopSound)
@@ -87,7 +90,8 @@ export function SoundTile({
     if (dragging === sound.id) return
     const beforeId = side === 'before' ? sound.id : nextSoundId
     if (beforeId === dragging) return
-    void moveSound(dragging, sound.folderId, beforeId)
+    if (onReorder) onReorder(dragging, beforeId)
+    else void moveSound(dragging, sound.folderId, beforeId)
   }
 
   function commitRename(): void {

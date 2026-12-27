@@ -132,6 +132,8 @@ export interface Folder {
 export interface Settings {
   sounds: Sound[]
   folders: Folder[]
+  /** independent display order of favorited sound IDs inside the Favorites view */
+  favoriteOrder: string[]
   /** explicitly chosen microphone; null means "System default" (follows the OS default input). */
   micSourceName: string | null
   noiseSuppression: NoiseSuppressionMode
@@ -200,6 +202,7 @@ export type AppPreferencesPatch = Partial<
 export const DEFAULT_SETTINGS: Settings = {
   sounds: [],
   folders: [],
+  favoriteOrder: [],
   micSourceName: null,
   noiseSuppression: 'none',
   noiseSuppressionStrength: DEFAULT_NOISE_SUPPRESSION_STRENGTH,

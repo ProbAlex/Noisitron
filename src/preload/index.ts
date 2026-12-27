@@ -62,7 +62,7 @@ const api = {
     remove: (id: string): Promise<Sound[]> => ipcRenderer.invoke('sounds:remove', id),
     setVolume: (id: string, volume: number): Promise<Sound[]> =>
       ipcRenderer.invoke('sounds:setVolume', id, volume),
-    setFavorite: (id: string, favorite: boolean): Promise<Sound[]> =>
+    setFavorite: (id: string, favorite: boolean): Promise<{ sounds: Sound[]; favoriteOrder: string[] }> =>
       ipcRenderer.invoke('sounds:setFavorite', id, favorite),
     rename: (id: string, name: string): Promise<Sound[]> =>
       ipcRenderer.invoke('sounds:rename', id, name),
@@ -82,6 +82,10 @@ const api = {
       ipcRenderer.invoke('sounds:readIcon', filePath),
     trim: (id: string, bytes: Uint8Array): Promise<Sound[]> =>
       ipcRenderer.invoke('sounds:trim', id, bytes)
+  },
+  favorites: {
+    move: (id: string, beforeId: string | null): Promise<string[]> =>
+      ipcRenderer.invoke('favorites:move', id, beforeId)
   },
   folders: {
     create: (name: string, parentId: string | null): Promise<Folder[]> =>
