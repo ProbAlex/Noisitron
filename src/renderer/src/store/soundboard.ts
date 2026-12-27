@@ -18,7 +18,7 @@ import {
   DEFAULT_NOISE_SUPPRESSION_STRENGTH,
   VIRTUAL_MIC_SINK_DESCRIPTION
 } from '@shared/types'
-import { moveSoundInList } from '@shared/ordering'
+import { moveFolderInList, moveSoundInList } from '@shared/ordering'
 import { soundPlayer } from '../audio/player'
 import { findOutputDeviceId } from '../audio/deviceMatch'
 
@@ -93,6 +93,10 @@ interface SoundboardState {
   draggingSoundId: string | null
   setDraggingSoundId: (id: string | null) => void
   moveSound: (id: string, folderId: string | null, beforeId: string | null) => Promise<void>
+
+  draggingFolderId: string | null
+  setDraggingFolderId: (id: string | null) => void
+  moveFolder: (id: string, parentId: string | null, beforeId: string | null) => Promise<void>
 
   inspectedSoundId: string | null
   openInspector: (soundId: string) => void
@@ -182,7 +186,7 @@ function normalizePalette(value: unknown): ColorPalette {
 
 export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   ready: false,
-  appVersion: '0.8.0-beta.2',
+  appVersion: '0.8.0-beta.3',
   errorMessage: null,
 
   activeView: 'board',
@@ -263,6 +267,14 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
     set((state) => ({ sounds: moveSoundInList(state.sounds, id, folderId, beforeId) }))
     const sounds = await window.api.sounds.move(id, folderId, beforeId)
     set({ sounds })
+  },
+
+  draggingFolderId: null,
+  setDraggingFolderId: (id) => set({ draggingFolderId: id }),
+  moveFolder: async (id, parentId, beforeId) => {
+    set((state) => ({ folders: moveFolderInList(state.folders, id, parentId, beforeId) }))
+    const folders = await window.api.folders.move(id, parentId, beforeId)
+    set({ folders })
   },
 
   inspectedSoundId: null,

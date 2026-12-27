@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type DragEvent } from 'react'
 import {
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Disc,
   Folder as FolderIcon,
   FolderPlus,
@@ -20,6 +21,7 @@ import {
   X
 } from 'lucide-react'
 import type { Folder } from '@shared/types'
+import { isFolderDescendantOrSelf } from '@shared/ordering'
 import { useSoundboardStore } from '../store/soundboard'
 import { useFolderDropTarget } from '../utils/dnd'
 import { BrandMark } from './BrandMark'
@@ -27,8 +29,17 @@ import { formatAccelerator } from '../utils/accelerator'
 import { COLOR_PALETTES } from '../data/themes'
 
 const COLLAPSED_KEY = 'noisitron.sidebarCollapsed'
+const THEME_COLLAPSED_KEY = 'noisitron.themePaletteCollapsed'
 
-function FolderTreeNode({ folder, depth }: { folder: Folder; depth: number }) {
+function FolderTreeNode({
+  folder,
+  depth,
+  nextSiblingId
+}: {
+  folder: Folder
+  depth: number
+  nextSiblingId: string | null
+}) {
   const allFolders = useSoundboardStore((s) => s.folders)
   const sounds = useSoundboardStore((s) => s.sounds)
   const activeView = useSoundboardStore((s) => s.activeView)
@@ -37,12 +48,16 @@ function FolderTreeNode({ folder, depth }: { folder: Folder; depth: number }) {
   const renameFolder = useSoundboardStore((s) => s.renameFolder)
   const removeFolder = useSoundboardStore((s) => s.removeFolder)
   const syncFolder = useSoundboardStore((s) => s.syncFolder)
+  const moveFolder = useSoundboardStore((s) => s.moveFolder)
+  const setDraggingFolderId = useSoundboardStore((s) => s.setDraggingFolderId)
+  const isDragging = useSoundboardStore((s) => s.draggingFolderId === folder.id)
 
   const [expanded, setExpanded] = useState(true)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(folder.name)
   const [syncing, setSyncing] = useState(false)
-  const drop = useFolderDropTarget(folder.id)
+  const [dropSide, setDropSide] = useState<'before' | 'after' | null>(null)
+  const soundDrop = useFolderDropTarget(folder.id)
 
   useEffect(() => {
     setDraft(folder.name)
@@ -59,20 +74,94 @@ function FolderTreeNode({ folder, depth }: { folder: Folder; depth: number }) {
     else setDraft(folder.name)
   }
 
+  function sideOf(e: DragEvent): 'before' | 'after' {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+  }
+
+  function onDragOver(e: DragEvent): void {
+    const { draggingFolderId, folders } = useSoundboardStore.getState()
+    if (draggingFolderId) {
+      if (
+        draggingFolderId === folder.id ||
+        isFolderDescendantOrSelf(folders, folder.parentId, draggingFolderId)
+      ) {
+        setDropSide(null)
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      e.dataTransfer.dropEffect = 'move'
+      setDropSide(sideOf(e))
+      return
+    }
+    soundDrop.handlers.onDragOver(e)
+  }
+
+  function onDragLeave(e: DragEvent): void {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropSide(null)
+    soundDrop.handlers.onDragLeave(e)
+  }
+
+  function onDrop(e: DragEvent): void {
+    const { draggingFolderId, folders } = useSoundboardStore.getState()
+    const side = sideOf(e)
+    setDropSide(null)
+    if (draggingFolderId) {
+      e.preventDefault()
+      e.stopPropagation()
+      setDraggingFolderId(null)
+      if (
+        draggingFolderId === folder.id ||
+        isFolderDescendantOrSelf(folders, folder.parentId, draggingFolderId)
+      ) {
+        return
+      }
+      const beforeId = side === 'before' ? folder.id : nextSiblingId
+      if (beforeId === draggingFolderId) return
+      void moveFolder(draggingFolderId, folder.parentId, beforeId)
+      return
+    }
+    soundDrop.handlers.onDrop(e)
+  }
+
   return (
     <div>
       <div
-        {...drop.handlers}
+        draggable={!editing}
+        onDragStart={(e) => {
+          e.stopPropagation()
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('text/plain', folder.name)
+          setDraggingFolderId(folder.id)
+        }}
+        onDragEnd={() => {
+          setDraggingFolderId(null)
+          setDropSide(null)
+        }}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
         onClick={() => !editing && selectFolder(folder.id)}
         style={{ paddingLeft: `${depth * 14 + 8}px` }}
-        className={`group flex cursor-pointer items-center gap-1.5 rounded-lg py-1.5 pr-2 text-[13px] transition-colors ${
-          drop.over
+        className={`group relative flex cursor-pointer items-center gap-1.5 rounded-lg py-1.5 pr-2 text-[13px] transition-colors ${
+          isDragging ? 'opacity-40' : ''
+        } ${
+          soundDrop.over
             ? 'bg-accent-soft text-ink-primary ring-1 ring-accent'
             : selected
               ? 'bg-surface-hover font-medium text-ink-primary'
               : 'text-ink-secondary hover:bg-surface-hover/70 hover:text-ink-primary'
         }`}
       >
+        {dropSide && (
+          <span
+            className={`pointer-events-none absolute left-2 right-2 z-10 h-0.5 rounded-full bg-accent ${
+              dropSide === 'before' ? '-top-px' : '-bottom-px'
+            }`}
+          />
+        )}
+
         <button
           type="button"
           aria-label={expanded ? 'Collapse folder' : 'Expand folder'}
@@ -119,7 +208,7 @@ function FolderTreeNode({ folder, depth }: { folder: Folder; depth: number }) {
               setEditing(true)
             }}
             className="min-w-0 flex-1 truncate"
-            title="Double-click to rename"
+            title="Drag to reorder · Double-click to rename"
           >
             {folder.name}
           </span>
@@ -164,7 +253,14 @@ function FolderTreeNode({ folder, depth }: { folder: Folder; depth: number }) {
       </div>
 
       {expanded &&
-        children.map((child) => <FolderTreeNode key={child.id} folder={child} depth={depth + 1} />)}
+        children.map((child, i) => (
+          <FolderTreeNode
+            key={child.id}
+            folder={child}
+            depth={depth + 1}
+            nextSiblingId={children[i + 1]?.id ?? null}
+          />
+        ))}
     </div>
   )
 }
@@ -189,13 +285,23 @@ export function Sidebar() {
   const selectFolder = useSoundboardStore((s) => s.selectFolder)
   const createFolder = useSoundboardStore((s) => s.createFolder)
   const saveClipNow = useSoundboardStore((s) => s.saveClipNow)
-  const rootDrop = useFolderDropTarget(null)
+  const rootDrop = useFolderDropTarget(null, false, true)
+  const folderListDrop = useFolderDropTarget(null, true, true)
 
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(COLLAPSED_KEY) === 'true'
     } catch {
       return false
+    }
+  })
+
+  const [themeCollapsed, setThemeCollapsed] = useState(() => {
+    try {
+      const saved = localStorage.getItem(THEME_COLLAPSED_KEY)
+      return saved === null ? true : saved === 'true'
+    } catch {
+      return true
     }
   })
 
@@ -206,6 +312,14 @@ export function Sidebar() {
       // Ignore blocked storage
     }
   }, [collapsed])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_COLLAPSED_KEY, String(themeCollapsed))
+    } catch {
+      // Ignore blocked storage
+    }
+  }, [themeCollapsed])
 
   const rootFolders = folders.filter((f) => f.parentId === null)
   const favoritesCount = sounds.filter((s) => s.favorite).length
@@ -250,14 +364,20 @@ export function Sidebar() {
           <button
             type="button"
             onClick={() => openSettings('audio')}
-            title={micActive ? 'Virtual mic live — Audio settings' : 'Virtual mic offline — Fix in settings'}
+            title={
+              micActive ? 'Virtual mic live — Audio settings' : 'Virtual mic offline — Fix in settings'
+            }
             className={`mt-1 flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
               micActive
                 ? 'border-live/30 bg-live-soft text-live'
                 : 'border-danger/30 bg-danger-soft text-danger'
             }`}
           >
-            {micActive ? <Mic className="h-4 w-4" strokeWidth={1.75} /> : <MicOff className="h-4 w-4" strokeWidth={1.75} />}
+            {micActive ? (
+              <Mic className="h-4 w-4" strokeWidth={1.75} />
+            ) : (
+              <MicOff className="h-4 w-4" strokeWidth={1.75} />
+            )}
           </button>
 
           <div className="my-1 h-px w-7 bg-line-subtle" />
@@ -329,7 +449,9 @@ export function Sidebar() {
 
           <button
             type="button"
-            onClick={() => (clipEnabled && clipStatus?.active ? void saveClipNow() : openSettings('clip'))}
+            onClick={() =>
+              clipEnabled && clipStatus?.active ? void saveClipNow() : openSettings('clip')
+            }
             title={
               clipEnabled && clipStatus?.active
                 ? `Save last ${clipDurationSeconds}s clip`
@@ -475,7 +597,10 @@ export function Sidebar() {
       </nav>
 
       {/* Folders Tree */}
-      <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-line-subtle px-2.5 pt-3">
+      <div
+        {...folderListDrop.handlers}
+        className="mt-4 flex min-h-0 flex-1 flex-col border-t border-line-subtle px-2.5 pt-3"
+      >
         <div className="mb-1.5 flex items-center justify-between px-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
             Folders
@@ -495,23 +620,49 @@ export function Sidebar() {
           {rootFolders.length === 0 ? (
             <p className="px-2 py-2 text-xs text-ink-muted">No folders yet.</p>
           ) : (
-            rootFolders.map((folder) => <FolderTreeNode key={folder.id} folder={folder} depth={0} />)
+            rootFolders.map((folder, i) => (
+              <FolderTreeNode
+                key={folder.id}
+                folder={folder}
+                depth={0}
+                nextSiblingId={rootFolders[i + 1]?.id ?? null}
+              />
+            ))
           )}
         </div>
       </div>
 
-      {/* Sidebar Theme Selector */}
-      <div className="border-t border-line-subtle px-3 py-2.5">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-[11px] font-medium text-ink-muted">
-            Theme · <span className="text-ink-secondary">{currentPalette.name}</span>
-          </span>
+      {/* Collapsible Sidebar Theme Selector */}
+      <div className="border-t border-line-subtle px-2.5 py-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setThemeCollapsed((v) => !v)}
+            aria-expanded={!themeCollapsed}
+            aria-label="Toggle color theme palette"
+            className="pressable flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-hover"
+          >
+            <span
+              className="h-3 w-3 shrink-0 rounded-full ring-1 ring-white/20"
+              style={{ backgroundColor: currentPalette.swatch }}
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink-secondary">
+              Theme · <span className="text-ink-primary">{currentPalette.name}</span>
+            </span>
+            {themeCollapsed ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.75} />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={1.75} />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={toggleDarkLight}
             title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
             aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
-            className="pressable flex h-6 w-6 items-center justify-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+            className="pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
           >
             {isLight ? (
               <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -520,28 +671,35 @@ export function Sidebar() {
             )}
           </button>
         </div>
-        <div className="flex items-center justify-between gap-1.5" role="radiogroup" aria-label="Color theme">
-          {COLOR_PALETTES.map((p) => {
-            const active = p.id === colorPalette
-            return (
-              <button
-                key={p.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                title={p.name}
-                aria-label={p.name}
-                onClick={() => void updatePreferences({ colorPalette: p.id })}
-                className={`pressable flex h-6 w-6 items-center justify-center rounded-full transition-transform ${
-                  active
-                    ? 'scale-110 ring-2 ring-ink-primary ring-offset-2 ring-offset-rail'
-                    : 'opacity-80 hover:scale-105 hover:opacity-100'
-                }`}
-                style={{ backgroundColor: p.swatch }}
-              />
-            )
-          })}
-        </div>
+
+        {!themeCollapsed && (
+          <div
+            className="mt-2 flex items-center justify-between gap-1.5 px-1.5 pb-1"
+            role="radiogroup"
+            aria-label="Color theme"
+          >
+            {COLOR_PALETTES.map((p) => {
+              const active = p.id === colorPalette
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={p.name}
+                  aria-label={p.name}
+                  onClick={() => void updatePreferences({ colorPalette: p.id })}
+                  className={`pressable flex h-6 w-6 items-center justify-center rounded-full transition-transform ${
+                    active
+                      ? 'scale-110 ring-2 ring-ink-primary ring-offset-2 ring-offset-rail'
+                      : 'opacity-80 hover:scale-105 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: p.swatch }}
+                />
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {/* Bottom Instant Clip Quick Action */}

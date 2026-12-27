@@ -15,7 +15,7 @@ function Crumb({
   isRoot?: boolean
 }) {
   const selectFolder = useSoundboardStore((s) => s.selectFolder)
-  const drop = useFolderDropTarget(folderId)
+  const drop = useFolderDropTarget(folderId, false, true)
 
   return (
     <button

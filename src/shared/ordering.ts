@@ -1,4 +1,4 @@
-import type { Sound } from './types'
+import type { Folder, Sound } from './types'
 
 /**
  * Moves one sound to a new folder and/or position. Library order is simply the order of the
@@ -24,6 +24,47 @@ export function moveSoundInList(
   const moved: Sound = { ...moving, folderId }
 
   const beforeIndex = beforeId && beforeId !== id ? rest.findIndex((s) => s.id === beforeId) : -1
+  if (beforeIndex === -1) return [...rest, moved]
+  return [...rest.slice(0, beforeIndex), moved, ...rest.slice(beforeIndex)]
+}
+
+/** True when `candidateId` is `ancestorId` itself or nested anywhere beneath `ancestorId`. */
+export function isFolderDescendantOrSelf(
+  folders: Folder[],
+  candidateId: string | null,
+  ancestorId: string
+): boolean {
+  if (!candidateId) return false
+  const byId = new Map(folders.map((f) => [f.id, f]))
+  let current: string | null = candidateId
+  const seen = new Set<string>()
+  while (current) {
+    if (current === ancestorId) return true
+    if (seen.has(current)) break
+    seen.add(current)
+    current = byId.get(current)?.parentId ?? null
+  }
+  return false
+}
+
+/**
+ * Moves one folder to a new parent and/or sibling position. Like sounds, folder display order
+ * is simply the persisted `folders` array order — zero schema changes needed.
+ */
+export function moveFolderInList(
+  folders: Folder[],
+  id: string,
+  parentId: string | null,
+  beforeId: string | null
+): Folder[] {
+  const moving = folders.find((f) => f.id === id)
+  if (!moving) return folders
+  if (isFolderDescendantOrSelf(folders, parentId, id)) return folders
+
+  const rest = folders.filter((f) => f.id !== id)
+  const moved: Folder = { ...moving, parentId }
+
+  const beforeIndex = beforeId && beforeId !== id ? rest.findIndex((f) => f.id === beforeId) : -1
   if (beforeIndex === -1) return [...rest, moved]
   return [...rest.slice(0, beforeIndex), moved, ...rest.slice(beforeIndex)]
 }

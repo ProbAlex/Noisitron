@@ -72,7 +72,7 @@ export function SoundGrid() {
   const setActiveView = useSoundboardStore((s) => s.setActiveView)
 
   const [fileDragOver, setFileDragOver] = useState(false)
-  const gridDrop = useFolderDropTarget(selectedFolderId, true)
+  const gridDrop = useFolderDropTarget(selectedFolderId, true, true)
 
   const trimmedQuery = searchQuery.trim().toLowerCase()
   const isSearching = trimmedQuery.length > 0
@@ -81,7 +81,8 @@ export function SoundGrid() {
     padSize === 'compact' ? '128px' : padSize === 'large' ? '184px' : '152px'
 
   function isExternalFileDrag(e: DragEvent): boolean {
-    if (useSoundboardStore.getState().draggingSoundId) return false
+    const { draggingSoundId, draggingFolderId } = useSoundboardStore.getState()
+    if (draggingSoundId || draggingFolderId) return false
     return e.dataTransfer.types.includes('Files')
   }
 
@@ -351,10 +352,11 @@ export function SoundGrid() {
             </h3>
           )}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5">
-            {subfolders.map((folder) => (
+            {subfolders.map((folder, i) => (
               <FolderTile
                 key={folder.id}
                 folder={folder}
+                nextFolderId={subfolders[i + 1]?.id ?? null}
                 itemCount={
                   folders.filter((f) => f.parentId === folder.id).length +
                   sounds.filter((s) => s.folderId === folder.id).length

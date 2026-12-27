@@ -19,7 +19,7 @@ import Store from 'electron-store'
 import * as audio from './audio'
 import { audioClipper } from './clipper'
 import { searchMyInstants, fetchMyInstantsAudio } from './myinstants'
-import { moveSoundInList } from '../shared/ordering'
+import { moveFolderInList, moveSoundInList, isFolderDescendantOrSelf } from '../shared/ordering'
 import {
   DEFAULT_CLIP_DURATION_SECONDS,
   DEFAULT_SETTINGS,
@@ -741,6 +741,20 @@ function registerIpcHandlers(): void {
     store.set('folders', folders)
     return folders
   })
+
+  ipcMain.handle(
+    'folders:move',
+    (_e, id: string, parentId: string | null, beforeId: string | null) => {
+      const existing = persistedFolders()
+      const safeParentId =
+        parentId && existing.some((f) => f.id === parentId) && !isFolderDescendantOrSelf(existing, parentId, id)
+          ? parentId
+          : null
+      const folders = moveFolderInList(existing, id, safeParentId, beforeId)
+      store.set('folders', folders)
+      return folders
+    }
+  )
 
   ipcMain.handle('folders:remove', (_e, id: string) => {
     unwatchFolder(id)

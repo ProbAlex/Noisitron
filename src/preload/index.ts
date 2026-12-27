@@ -88,6 +88,8 @@ const api = {
       ipcRenderer.invoke('folders:create', name, parentId),
     rename: (id: string, name: string): Promise<Folder[]> =>
       ipcRenderer.invoke('folders:rename', id, name),
+    move: (id: string, parentId: string | null, beforeId: string | null): Promise<Folder[]> =>
+      ipcRenderer.invoke('folders:move', id, parentId, beforeId),
     remove: (id: string): Promise<{ sounds: Sound[]; folders: Folder[] }> =>
       ipcRenderer.invoke('folders:remove', id),
     sync: (id: string): Promise<{ sounds: Sound[]; folders: Folder[] }> =>
