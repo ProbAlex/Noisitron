@@ -26,7 +26,8 @@ Noisitron creates a virtual PulseAudio/PipeWire microphone. Anything you trigger
 - Follows your system default microphone automatically, with optional on-device noise suppression (RNNoise) - nothing leaves your machine. Pick "Local" for maximum noise removal or "Local light" for a more natural voice, and tune it with the strength slider
 - Nested folders — organize sounds into folders inside folders, browsed like a file manager
 - Drag and drop — reorder sounds within a folder, or drag them onto a folder (tile, sidebar, or breadcrumb) to move them
-- Global keybinds, plus CLI/Stream Deck triggering (`noisitron --play <sound>`)
+- Global keybinds, plus CLI/Stream Deck triggering (`noisitron --play <sound>`, `noisitron --clip`)
+- Instant audio clip — set a keybind in Settings to clip the last 10–60 seconds of desktop and/or mic audio straight into your Clips folder, ready to trim and play back
 - Per-sound volume, custom emoji or image icon, and a built-in waveform trim editor
 - Built-in sound store — search and download clips from MyInstants directly into your library
 - Runs in the background — closing the window (or the CLI/keybind path) just minimizes to tray, so triggers keep working without the GUI open
