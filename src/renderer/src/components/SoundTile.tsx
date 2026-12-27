@@ -1,5 +1,6 @@
 import { useEffect, useState, type DragEvent } from 'react'
-import type { Sound } from '@shared/types'
+import { MoreHorizontal, Music, Play, Square, Star } from 'lucide-react'
+import type { PadSizePreference, Sound } from '@shared/types'
 import { useSoundboardStore } from '../store/soundboard'
 import { getIconObjectUrl } from '../utils/iconUrl'
 import { formatAccelerator } from '../utils/accelerator'
@@ -7,16 +8,29 @@ import { formatAccelerator } from '../utils/accelerator'
 interface SoundTileProps {
   sound: Sound
   playing: boolean
-  /** id of the sound right after this one in the current folder, or null if this is the last -
-   *  needed to turn "dropped on my right half" into an insert position. */
   nextSoundId: string | null
+  padSize: PadSizePreference
+  showKeybindBadges: boolean
+  draggableEnabled?: boolean
+  /** Optional custom reorder callback (used in Favorites so reordering never affects folder order). */
+  onReorder?: (draggingId: string, beforeId: string | null) => void
 }
 
-export function SoundTile({ sound, playing, nextSoundId }: SoundTileProps) {
+export function SoundTile({
+  sound,
+  playing,
+  nextSoundId,
+  padSize,
+  showKeybindBadges,
+  draggableEnabled = true,
+  onReorder
+}: SoundTileProps) {
   const playSound = useSoundboardStore((s) => s.playSound)
   const stopSound = useSoundboardStore((s) => s.stopSound)
   const renameSound = useSoundboardStore((s) => s.renameSound)
-  const openSoundMenu = useSoundboardStore((s) => s.openSoundMenu)
+  const toggleFavorite = useSoundboardStore((s) => s.toggleFavorite)
+  const openInspector = useSoundboardStore((s) => s.openInspector)
+  const inspected = useSoundboardStore((s) => s.inspectedSoundId === sound.id)
   const moveSound = useSoundboardStore((s) => s.moveSound)
   const setDraggingSoundId = useSoundboardStore((s) => s.setDraggingSoundId)
   const isDragging = useSoundboardStore((s) => s.draggingSoundId === sound.id)
@@ -24,8 +38,11 @@ export function SoundTile({ sound, playing, nextSoundId }: SoundTileProps) {
   const [editing, setEditing] = useState(false)
   const [draftName, setDraftName] = useState(sound.name)
   const [imageUrl, setImageUrl] = useState<string | null>(null)
-  /** Which side of this tile a dragged sound would land on, while one is hovering over it. */
   const [dropSide, setDropSide] = useState<'before' | 'after' | null>(null)
+
+  useEffect(() => {
+    setDraftName(sound.name)
+  }, [sound.name])
 
   useEffect(() => {
     let cancelled = false
@@ -52,6 +69,7 @@ export function SoundTile({ sound, playing, nextSoundId }: SoundTileProps) {
   }
 
   function onDragOver(e: DragEvent): void {
+    if (!draggableEnabled) return
     const dragging = useSoundboardStore.getState().draggingSoundId
     if (!dragging) return
     e.preventDefault()
@@ -61,6 +79,7 @@ export function SoundTile({ sound, playing, nextSoundId }: SoundTileProps) {
   }
 
   function onDrop(e: DragEvent): void {
+    if (!draggableEnabled) return
     const dragging = useSoundboardStore.getState().draggingSoundId
     const side = sideOf(e)
     setDropSide(null)
@@ -70,9 +89,9 @@ export function SoundTile({ sound, playing, nextSoundId }: SoundTileProps) {
     setDraggingSoundId(null)
     if (dragging === sound.id) return
     const beforeId = side === 'before' ? sound.id : nextSoundId
-    // Dropping right where it already sits (e.g. "after" the tile just before it) is a no-op.
     if (beforeId === dragging) return
-    void moveSound(dragging, sound.folderId, beforeId)
+    if (onReorder) onReorder(dragging, beforeId)
+    else void moveSound(dragging, sound.folderId, beforeId)
   }
 
   function commitRename(): void {
@@ -82,10 +101,35 @@ export function SoundTile({ sound, playing, nextSoundId }: SoundTileProps) {
     else setDraftName(sound.name)
   }
 
+  const iconBoxClass =
+    padSize === 'compact'
+      ? 'h-11 w-11 rounded-xl text-2xl'
+      : padSize === 'large'
+        ? 'h-16 w-16 rounded-2xl text-3xl'
+        : 'h-14 w-14 rounded-xl text-[28px]'
+
+  const padPaddingClass =
+    padSize === 'compact' ? 'p-2.5 gap-2' : padSize === 'large' ? 'p-4 gap-3.5' : 'p-3 gap-2.5'
+
+  const customVolume = Math.abs(sound.volume - 1) > 0.02
+
   return (
     <div
-      draggable={!editing}
+      role="button"
+      tabIndex={0}
+      draggable={draggableEnabled && !editing}
+      onClick={() => {
+        if (!editing) toggle()
+      }}
+      onKeyDown={(e) => {
+        if (editing) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          toggle()
+        }
+      }}
       onDragStart={(e) => {
+        if (!draggableEnabled) return
         e.dataTransfer.effectAllowed = 'move'
         e.dataTransfer.setData('text/plain', sound.name)
         setDraggingSoundId(sound.id)
@@ -101,77 +145,159 @@ export function SoundTile({ sound, playing, nextSoundId }: SoundTileProps) {
       onDrop={onDrop}
       onContextMenu={(e) => {
         e.preventDefault()
-        openSoundMenu(sound.id, e.clientX, e.clientY)
+        openInspector(sound.id)
       }}
-      className={`group relative flex flex-col items-center gap-2.5 rounded-2xl border p-4 pt-5 text-center transition-all duration-150 ${
+      className={`pressable group relative flex cursor-pointer flex-col items-center overflow-hidden rounded-2xl border text-center ${padPaddingClass} ${
         isDragging ? 'opacity-40' : ''
       } ${
         playing
-          ? 'border-accent bg-accent-soft/50 shadow-[0_0_0_1px_theme(colors.accent.DEFAULT),0_10px_28px_-10px_theme(colors.accent.DEFAULT)]'
-          : 'border-base-700 bg-base-850 hover:-translate-y-0.5 hover:border-base-600 hover:bg-base-800 hover:shadow-lg hover:shadow-black/20'
+          ? 'border-accent bg-accent-soft'
+          : inspected
+            ? 'border-line-strong bg-surface-hover'
+            : 'border-line bg-surface hover:border-line-strong hover:bg-surface-hover'
       }`}
     >
+      {/* Reorder insertion line */}
       {dropSide && (
         <span
-          className={`pointer-events-none absolute -bottom-1 -top-1 w-1 rounded-full bg-accent ${
+          className={`pointer-events-none absolute -bottom-1 -top-1 z-10 w-1 rounded-full bg-accent ${
             dropSide === 'before' ? '-left-2' : '-right-2'
           }`}
         />
       )}
 
-      {sound.keybind && (
-        <span
-          title={`Shortcut: ${formatAccelerator(sound.keybind)}`}
-          className="absolute left-2 top-2 rounded-md border border-base-600 bg-base-950/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-400"
-        >
-          {formatAccelerator(sound.keybind)}
-        </span>
-      )}
+      {/* Dedicated Top Meta Row — prevents keybind badge from ever overlapping the icon well */}
+      <div className="flex h-5 w-full items-center justify-between gap-1">
+        <div className="min-w-0 flex-1 text-left">
+          {showKeybindBadges && sound.keybind && (
+            <span
+              title={`Shortcut: ${formatAccelerator(sound.keybind)}`}
+              className="inline-block max-w-full truncate rounded-md border border-line bg-surface-well px-1.5 py-0.5 font-mono text-[10px] font-medium leading-tight text-ink-secondary"
+            >
+              {formatAccelerator(sound.keybind)}
+            </span>
+          )}
+        </div>
 
-      <button
-        onClick={toggle}
-        title="Click to play/stop · Right-click for options"
-        className={`relative flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl text-3xl transition-transform active:scale-95 ${
-          playing ? 'scale-105 bg-accent/20' : 'bg-base-700/70'
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="flex shrink-0 items-center gap-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => void toggleFavorite(sound.id)}
+            title={sound.favorite ? 'Remove from favorites' : 'Add to favorites'}
+            aria-label={sound.favorite ? 'Remove from favorites' : 'Add to favorites'}
+            className={`flex h-5 w-5 items-center justify-center rounded-md transition-opacity ${
+              sound.favorite
+                ? 'text-accent opacity-100'
+                : 'text-ink-muted opacity-0 hover:bg-surface-well hover:text-ink-primary focus:opacity-100 group-hover:opacity-100'
+            }`}
+          >
+            <Star
+              className="h-3.5 w-3.5"
+              strokeWidth={1.75}
+              fill={sound.favorite ? 'currentColor' : 'none'}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openInspector(sound.id)}
+            title="Edit sound"
+            aria-label={`Edit ${sound.name}`}
+            className={`flex h-5 w-5 items-center justify-center rounded-md text-ink-muted transition-opacity hover:bg-surface-well hover:text-ink-primary focus:opacity-100 ${
+              inspected
+                ? 'bg-surface-well text-ink-primary opacity-100'
+                : 'opacity-0 group-hover:opacity-100'
+            }`}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+      </div>
+
+      {/* Pad Icon / Live Equalizer Well */}
+      <div
+        className={`relative flex items-center justify-center overflow-hidden border transition-colors ${iconBoxClass} ${
+          playing
+            ? 'border-accent/40 bg-surface-well'
+            : 'border-line-subtle bg-surface-well'
         }`}
       >
         {imageUrl ? (
           <img src={imageUrl} alt="" className="h-full w-full object-cover" />
+        ) : sound.emoji ? (
+          <span className="leading-none">{sound.emoji}</span>
         ) : (
-          <span>{sound.emoji ?? '🎵'}</span>
+          <Music
+            className={`h-6 w-6 ${playing ? 'text-accent' : 'text-ink-muted'}`}
+            strokeWidth={1.75}
+          />
         )}
-        <span
-          className={`absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full text-[10px] shadow ${
-            playing ? 'bg-accent text-white' : 'bg-base-950/80 text-slate-300'
-          }`}
-        >
-          {playing ? '■' : '▶'}
-        </span>
-      </button>
 
+        {/* Active playing overlay or subtle play/stop corner badge */}
+        {playing ? (
+          <span className="absolute inset-x-0 bottom-0 flex items-end justify-center gap-[3px] bg-gradient-to-t from-black/65 to-transparent pb-1.5 pt-3">
+            <span className="h-3 w-[3px] origin-bottom rounded-full bg-accent animate-eq-1" />
+            <span className="h-4 w-[3px] origin-bottom rounded-full bg-accent animate-eq-2" />
+            <span className="h-2.5 w-[3px] origin-bottom rounded-full bg-accent animate-eq-3" />
+          </span>
+        ) : (
+          <span className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-md bg-surface/90 text-ink-secondary opacity-0 transition-opacity group-hover:opacity-100">
+            <Play className="h-2.5 w-2.5 translate-x-[0.5px]" fill="currentColor" strokeWidth={0} />
+          </span>
+        )}
+
+        {playing && (
+          <span className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-md bg-accent-fill text-accent-ink opacity-0 transition-opacity group-hover:opacity-100">
+            <Square className="h-2.5 w-2.5" fill="currentColor" strokeWidth={0} />
+          </span>
+        )}
+      </div>
+
+      {/* Sound Title */}
       {editing ? (
         <input
           autoFocus
           value={draftName}
+          onClick={(e) => e.stopPropagation()}
           onChange={(e) => setDraftName(e.target.value)}
           onBlur={commitRename}
           onKeyDown={(e) => {
+            e.stopPropagation()
             if (e.key === 'Enter') commitRename()
             if (e.key === 'Escape') {
               setDraftName(sound.name)
               setEditing(false)
             }
           }}
-          className="w-full rounded bg-base-950 px-1.5 py-0.5 text-center text-sm text-slate-100 outline-none ring-1 ring-accent"
+          className="w-full rounded-lg bg-surface-well px-2 py-0.5 text-center text-[13px] font-medium text-ink-primary outline-none ring-1 ring-accent"
         />
       ) : (
         <span
-          onDoubleClick={() => setEditing(true)}
-          className="line-clamp-2 w-full text-sm font-medium text-slate-200"
-          title="Double-click to rename · Right-click to edit"
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            setEditing(true)
+          }}
+          className="line-clamp-2 w-full text-[13px] font-medium leading-snug text-ink-primary"
+          title={`${sound.name} — Click to play · Double-click to rename`}
         >
           {sound.name}
         </span>
+      )}
+
+      {/* Subtle custom volume indicator along bottom edge */}
+      {customVolume && (
+        <div
+          title={`Volume: ${Math.round(sound.volume * 100)}%`}
+          className="absolute inset-x-0 bottom-0 h-[2px] bg-surface-well"
+        >
+          <div
+            className="h-full bg-accent/70"
+            style={{ width: `${Math.min(100, (sound.volume / 1.5) * 100)}%` }}
+          />
+        </div>
       )}
     </div>
   )

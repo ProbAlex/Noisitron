@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Search } from 'lucide-react'
 import { EMOJI_CATEGORIES, searchEmojis } from '../data/emoji'
 
 const PICKER_WIDTH = 344
@@ -30,8 +31,6 @@ export function EmojiPicker({ value, anchorX, anchorY, onSelect, onClose }: Emoj
   }, [anchorX, anchorY])
 
   useEffect(() => {
-    // Capture phase: guarantees this closes just the picker (not the sound edit menu
-    // underneath, which has its own bubble-phase Escape handler) regardless of mount order.
     function onKeyDown(e: KeyboardEvent): void {
       if (e.key === 'Escape') {
         e.stopPropagation()
@@ -52,34 +51,43 @@ export function EmojiPicker({ value, anchorX, anchorY, onSelect, onClose }: Emoj
         style={
           pos
             ? { left: pos.left, top: pos.top, width: PICKER_WIDTH, height: PICKER_HEIGHT }
-            : { left: anchorX, top: anchorY, width: PICKER_WIDTH, height: PICKER_HEIGHT, visibility: 'hidden' }
+            : {
+                left: anchorX,
+                top: anchorY,
+                width: PICKER_WIDTH,
+                height: PICKER_HEIGHT,
+                visibility: 'hidden'
+              }
         }
-        className="fixed z-[61] flex flex-col overflow-hidden rounded-2xl border border-base-700 bg-base-850 shadow-2xl shadow-black/50 animate-pop-in"
+        className="fixed z-[61] flex flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface-elevated shadow-2xl shadow-black/40 animate-pop-in"
       >
-        <div className="border-b border-base-700 p-2">
+        <div className="border-b border-line-subtle p-2.5">
           <div className="relative">
-            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-500">
-              🔍
-            </span>
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+              strokeWidth={1.75}
+            />
             <input
               ref={inputRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search emoji…"
-              className="w-full rounded-lg border border-base-600 bg-base-950 py-1.5 pl-7 pr-3 text-sm text-slate-100 outline-none focus:border-accent"
+              className="w-full rounded-lg border border-line bg-surface-well py-1.5 pl-8 pr-3 text-sm text-ink-primary placeholder:text-ink-muted outline-none focus:border-accent"
             />
           </div>
         </div>
 
         {!query.trim() && (
-          <div className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-base-700 px-1.5 py-1.5">
+          <div className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-line-subtle px-2 py-1.5">
             {EMOJI_CATEGORIES.map((cat, i) => (
               <button
                 key={cat.label}
                 title={cat.label}
                 onClick={() => setActiveCategory(i)}
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-base transition-colors ${
-                  activeCategory === i ? 'bg-accent-soft ring-1 ring-accent' : 'hover:bg-base-700'
+                  activeCategory === i
+                    ? 'bg-accent-soft ring-1 ring-accent'
+                    : 'hover:bg-surface-hover'
                 }`}
               >
                 {cat.icon}
@@ -90,7 +98,7 @@ export function EmojiPicker({ value, anchorX, anchorY, onSelect, onClose }: Emoj
 
         <div className="flex-1 overflow-y-auto p-2">
           {shown.length === 0 ? (
-            <p className="pt-8 text-center text-xs text-slate-500">No emoji found</p>
+            <p className="pt-8 text-center text-xs text-ink-muted">No emoji found</p>
           ) : (
             <div className="grid grid-cols-8 gap-1">
               {shown.map((e) => (
@@ -101,7 +109,7 @@ export function EmojiPicker({ value, anchorX, anchorY, onSelect, onClose }: Emoj
                     onSelect(e.emoji)
                     onClose()
                   }}
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg text-lg transition-transform hover:scale-110 hover:bg-base-700 ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg text-lg transition-transform hover:scale-110 hover:bg-surface-hover ${
                     value === e.emoji ? 'bg-accent-soft ring-1 ring-accent' : ''
                   }`}
                 >

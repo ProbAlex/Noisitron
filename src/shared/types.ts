@@ -20,6 +20,16 @@ export const DEFAULT_NOISE_SUPPRESSION_STRENGTH = 75
  *  - both: desktop output mixed with your microphone */
 export type ClipAudioSource = 'desktop' | 'mic' | 'both'
 
+export type ThemePreference = 'dark' | 'light' | 'system'
+export type ColorPalette =
+  | 'purple'
+  | 'magic-blue'
+  | 'fire-red'
+  | 'yellow-earth'
+  | 'leaf-mint'
+  | 'orange'
+export type PadSizePreference = 'compact' | 'comfortable' | 'large'
+
 export const DEFAULT_CLIP_DURATION_SECONDS = 30
 export const CLIP_DURATION_OPTIONS = [10, 15, 30, 60] as const
 
@@ -40,6 +50,11 @@ export interface ClipSavedEvent {
 export interface SetClipKeybindResult {
   keybind: string | null
   clipEnabled: boolean
+  error?: string
+}
+
+export interface SetGlobalKeybindResult {
+  keybind: string | null
   error?: string
 }
 
@@ -100,6 +115,8 @@ export interface Sound {
    *  file picker; used to detect "already imported" when re-syncing a folder. Null for sounds
    *  that predate this field. */
   sourcePath: string | null
+  /** pinned to Favorites for one-click access */
+  favorite?: boolean
 }
 
 export interface Folder {
@@ -115,6 +132,8 @@ export interface Folder {
 export interface Settings {
   sounds: Sound[]
   folders: Folder[]
+  /** independent display order of favorited sound IDs inside the Favorites view */
+  favoriteOrder: string[]
   /** explicitly chosen microphone; null means "System default" (follows the OS default input). */
   micSourceName: string | null
   noiseSuppression: NoiseSuppressionMode
@@ -137,14 +156,53 @@ export interface Settings {
   /** id of the auto-created "Clips" folder saved clips land in; tracked by id (not name) so
    *  renaming that folder doesn't orphan future clips. Null until the first clip is saved. */
   clipsFolderId: string | null
+  /** show a desktop notification when an audio clip is saved while the window is hidden */
+  clipNotifyWhenHidden: boolean
+  /** allow multiple sounds to play at the same time (false = playing a new sound stops others) */
+  overlapPlayback: boolean
+  /** global accelerator to immediately stop all playing sounds, or null */
+  stopAllKeybind: string | null
+  /** initial volume (0 - 1.5) applied to newly imported or downloaded sounds */
+  defaultSoundVolume: number
+  /** require a confirmation click before deleting a sound */
+  confirmDelete: boolean
+  /** closing the window minimizes to system tray instead of quitting */
+  closeToTray: boolean
+  /** start minimized to system tray when launched */
+  startMinimized: boolean
+  /** color theme preference */
+  theme: ThemePreference
+  /** accent & studio color palette */
+  colorPalette: ColorPalette
+  /** sound pad grid density */
+  padSize: PadSizePreference
+  /** display keybind chips on sound pads */
+  showKeybindBadges: boolean
   /** app version that last opened this config; when it differs on launch, the config is
    *  backed up before any migration runs. Null for configs from before this was tracked. */
   lastRunVersion: string | null
 }
 
+export type AppPreferencesPatch = Partial<
+  Pick<
+    Settings,
+    | 'clipNotifyWhenHidden'
+    | 'overlapPlayback'
+    | 'defaultSoundVolume'
+    | 'confirmDelete'
+    | 'closeToTray'
+    | 'startMinimized'
+    | 'theme'
+    | 'colorPalette'
+    | 'padSize'
+    | 'showKeybindBadges'
+  >
+>
+
 export const DEFAULT_SETTINGS: Settings = {
   sounds: [],
   folders: [],
+  favoriteOrder: [],
   micSourceName: null,
   noiseSuppression: 'none',
   noiseSuppressionStrength: DEFAULT_NOISE_SUPPRESSION_STRENGTH,
@@ -157,6 +215,17 @@ export const DEFAULT_SETTINGS: Settings = {
   clipDurationSeconds: DEFAULT_CLIP_DURATION_SECONDS,
   clipSource: 'desktop',
   clipsFolderId: null,
+  clipNotifyWhenHidden: true,
+  overlapPlayback: true,
+  stopAllKeybind: null,
+  defaultSoundVolume: 1,
+  confirmDelete: true,
+  closeToTray: true,
+  startMinimized: false,
+  theme: 'dark',
+  colorPalette: 'purple',
+  padSize: 'comfortable',
+  showKeybindBadges: true,
   lastRunVersion: null
 }
 

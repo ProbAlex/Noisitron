@@ -1,5 +1,6 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
+  AppPreferencesPatch,
   AudioDevice,
   ClipAudioSource,
   ClipSavedEvent,
@@ -8,6 +9,7 @@ import type {
   NoiseSuppressionMode,
   SaveClipResult,
   SetClipKeybindResult,
+  SetGlobalKeybindResult,
   Settings,
   Sound,
   VirtualMicStatus,
@@ -40,6 +42,8 @@ const api = {
   },
   settings: {
     get: (): Promise<Settings> => ipcRenderer.invoke('settings:get'),
+    update: (patch: AppPreferencesPatch): Promise<Settings> =>
+      ipcRenderer.invoke('settings:update', patch),
     setHeadphoneSink: (sinkName: string | null): Promise<void> =>
       ipcRenderer.invoke('settings:setHeadphoneSink', sinkName),
     setGlobalMicVolume: (v: number): Promise<void> =>
@@ -48,12 +52,18 @@ const api = {
       ipcRenderer.invoke('settings:setGlobalHeadphoneVolume', v)
   },
   sounds: {
-    import: (): Promise<Sound[]> => ipcRenderer.invoke('sounds:import'),
+    import: (folderId?: string | null): Promise<Sound[]> =>
+      ipcRenderer.invoke('sounds:import', folderId ?? null),
+    importPaths: (filePaths: string[], folderId?: string | null): Promise<Sound[]> =>
+      ipcRenderer.invoke('sounds:importPaths', filePaths, folderId ?? null),
+    getFilePath: (file: File): string => webUtils.getPathForFile(file),
     importFolder: (parentId: string | null): Promise<{ sounds: Sound[]; folders: Folder[] }> =>
       ipcRenderer.invoke('sounds:importFolder', parentId),
     remove: (id: string): Promise<Sound[]> => ipcRenderer.invoke('sounds:remove', id),
     setVolume: (id: string, volume: number): Promise<Sound[]> =>
       ipcRenderer.invoke('sounds:setVolume', id, volume),
+    setFavorite: (id: string, favorite: boolean): Promise<{ sounds: Sound[]; favoriteOrder: string[] }> =>
+      ipcRenderer.invoke('sounds:setFavorite', id, favorite),
     rename: (id: string, name: string): Promise<Sound[]> =>
       ipcRenderer.invoke('sounds:rename', id, name),
     setFolder: (id: string, folderId: string | null): Promise<Sound[]> =>
@@ -73,11 +83,17 @@ const api = {
     trim: (id: string, bytes: Uint8Array): Promise<Sound[]> =>
       ipcRenderer.invoke('sounds:trim', id, bytes)
   },
+  favorites: {
+    move: (id: string, beforeId: string | null): Promise<string[]> =>
+      ipcRenderer.invoke('favorites:move', id, beforeId)
+  },
   folders: {
     create: (name: string, parentId: string | null): Promise<Folder[]> =>
       ipcRenderer.invoke('folders:create', name, parentId),
     rename: (id: string, name: string): Promise<Folder[]> =>
       ipcRenderer.invoke('folders:rename', id, name),
+    move: (id: string, parentId: string | null, beforeId: string | null): Promise<Folder[]> =>
+      ipcRenderer.invoke('folders:move', id, parentId, beforeId),
     remove: (id: string): Promise<{ sounds: Sound[]; folders: Folder[] }> =>
       ipcRenderer.invoke('folders:remove', id),
     sync: (id: string): Promise<{ sounds: Sound[]; folders: Folder[] }> =>
@@ -116,11 +132,22 @@ const api = {
       return () => ipcRenderer.removeListener('clip:error', listener)
     }
   },
+  playback: {
+    setStopAllKeybind: (accelerator: string | null): Promise<SetGlobalKeybindResult> =>
+      ipcRenderer.invoke('playback:setStopAllKeybind', accelerator),
+    onStopAllRequested: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('sounds:stopAllRequested', listener)
+      return () => ipcRenderer.removeListener('sounds:stopAllRequested', listener)
+    }
+  },
   app: {
     getExecPath: (): Promise<string> => ipcRenderer.invoke('app:getExecPath'),
+    getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
     getCapabilities: (): Promise<{ globalShortcuts: boolean }> =>
       ipcRenderer.invoke('app:getCapabilities'),
     openSoundsFolder: (): Promise<void> => ipcRenderer.invoke('app:openSoundsFolder'),
+    openConfigFolder: (): Promise<void> => ipcRenderer.invoke('app:openConfigFolder'),
     copyToClipboard: (text: string): Promise<void> => ipcRenderer.invoke('app:copyToClipboard', text),
     quit: (): Promise<void> => ipcRenderer.invoke('app:quit'),
     notifyReady: (): Promise<void> => ipcRenderer.invoke('app:notifyReady'),
