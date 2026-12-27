@@ -21,6 +21,13 @@ export const DEFAULT_NOISE_SUPPRESSION_STRENGTH = 75
 export type ClipAudioSource = 'desktop' | 'mic' | 'both'
 
 export type ThemePreference = 'dark' | 'light' | 'system'
+export type ColorPalette =
+  | 'purple'
+  | 'magic-blue'
+  | 'fire-red'
+  | 'yellow-earth'
+  | 'leaf-mint'
+  | 'orange'
 export type PadSizePreference = 'compact' | 'comfortable' | 'large'
 
 export const DEFAULT_CLIP_DURATION_SECONDS = 30
@@ -163,6 +170,8 @@ export interface Settings {
   startMinimized: boolean
   /** color theme preference */
   theme: ThemePreference
+  /** accent & studio color palette */
+  colorPalette: ColorPalette
   /** sound pad grid density */
   padSize: PadSizePreference
   /** display keybind chips on sound pads */
@@ -182,6 +191,7 @@ export type AppPreferencesPatch = Partial<
     | 'closeToTray'
     | 'startMinimized'
     | 'theme'
+    | 'colorPalette'
     | 'padSize'
     | 'showKeybindBadges'
   >
@@ -210,6 +220,7 @@ export const DEFAULT_SETTINGS: Settings = {
   closeToTray: true,
   startMinimized: false,
   theme: 'dark',
+  colorPalette: 'purple',
   padSize: 'comfortable',
   showKeybindBadges: true,
   lastRunVersion: null

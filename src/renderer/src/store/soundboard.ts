@@ -4,6 +4,7 @@ import type {
   AudioDevice,
   ClipAudioSource,
   ClipStatus,
+  ColorPalette,
   Folder,
   NoiseSuppressionMode,
   PadSizePreference,
@@ -79,6 +80,7 @@ interface SoundboardState {
   closeToTray: boolean
   startMinimized: boolean
   theme: ThemePreference
+  colorPalette: ColorPalette
   padSize: PadSizePreference
   showKeybindBadges: boolean
 
@@ -161,9 +163,26 @@ export function applyThemeToDocument(theme: ThemePreference): void {
   document.documentElement.dataset.theme = resolved
 }
 
+export function applyPaletteToDocument(palette: ColorPalette): void {
+  document.documentElement.dataset.palette = palette
+}
+
+const VALID_PALETTES: readonly ColorPalette[] = [
+  'purple',
+  'magic-blue',
+  'fire-red',
+  'yellow-earth',
+  'leaf-mint',
+  'orange'
+]
+
+function normalizePalette(value: unknown): ColorPalette {
+  return VALID_PALETTES.includes(value as ColorPalette) ? (value as ColorPalette) : 'purple'
+}
+
 export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   ready: false,
-  appVersion: '0.8.0-beta.1',
+  appVersion: '0.8.0-beta.2',
   errorMessage: null,
 
   activeView: 'board',
@@ -215,6 +234,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
   closeToTray: true,
   startMinimized: false,
   theme: 'dark',
+  colorPalette: 'purple',
   padSize: 'comfortable',
   showKeybindBadges: true,
 
@@ -328,7 +348,9 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
 
     const theme: ThemePreference =
       settings.theme === 'light' || settings.theme === 'system' ? settings.theme : 'dark'
+    const colorPalette = normalizePalette(settings.colorPalette)
     applyThemeToDocument(theme)
+    applyPaletteToDocument(colorPalette)
 
     set({
       appVersion,
@@ -353,6 +375,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
       closeToTray: settings.closeToTray ?? true,
       startMinimized: settings.startMinimized ?? false,
       theme,
+      colorPalette,
       padSize:
         settings.padSize === 'compact' || settings.padSize === 'large'
           ? settings.padSize
@@ -648,6 +671,7 @@ export const useSoundboardStore = create<SoundboardState>((set, get) => ({
 
   updatePreferences: async (patch) => {
     if (patch.theme) applyThemeToDocument(patch.theme)
+    if (patch.colorPalette) applyPaletteToDocument(patch.colorPalette)
     set((s) => ({ ...s, ...patch }))
     await window.api.settings.update(patch)
   }

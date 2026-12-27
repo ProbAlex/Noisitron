@@ -34,7 +34,7 @@ function drawWaveform(canvas: HTMLCanvasElement, data: Float32Array): void {
   ctx.stroke()
 
   const accent =
-    getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() || '#f26b29'
+    getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() || '#9b6dff'
   ctx.strokeStyle = accent
   ctx.lineWidth = 1.2
   ctx.beginPath()
@@ -258,7 +258,7 @@ export function TrimEditor() {
             <div>
               <h2 className="text-sm font-semibold text-ink-primary">Trim "{sound.name}"</h2>
               <p className="text-xs text-ink-muted">
-                Drag the orange handles to keep only the part you want. Press Space to preview.
+                Drag the handles to keep only the part you want. Press Space to preview.
               </p>
             </div>
           </div>

@@ -28,6 +28,7 @@ import { useSoundboardStore, type SettingsSection } from '../store/soundboard'
 import { VolumeSlider } from './VolumeSlider'
 import { KeybindRecorder } from './KeybindRecorder'
 import { ToggleSwitch } from './ToggleSwitch'
+import { COLOR_PALETTES } from '../data/themes'
 
 const SECTIONS: { id: SettingsSection; label: string; hint: string; icon: typeof Mic }[] = [
   { id: 'audio', label: 'Audio & Mic', hint: 'Devices & noise removal', icon: Mic },
@@ -146,6 +147,7 @@ export function SettingsView() {
   const closeToTray = useSoundboardStore((s) => s.closeToTray)
   const startMinimized = useSoundboardStore((s) => s.startMinimized)
   const theme = useSoundboardStore((s) => s.theme)
+  const colorPalette = useSoundboardStore((s) => s.colorPalette)
   const padSize = useSoundboardStore((s) => s.padSize)
   const showKeybindBadges = useSoundboardStore((s) => s.showKeybindBadges)
   const updatePreferences = useSoundboardStore((s) => s.updatePreferences)
@@ -647,14 +649,49 @@ export function SettingsView() {
           {settingsSection === 'appearance' && (
             <>
               <SettingsCard
-                title="Theme"
-                description="Pick a dark studio surface for dimly lit rooms, warm daylight paper, or follow your OS."
+                title="Color Theme"
+                description="Choose your studio palette. You can also switch palettes anytime from the sidebar."
+              >
+                <div className="grid grid-cols-3 gap-2.5">
+                  {COLOR_PALETTES.map((p) => {
+                    const selected = colorPalette === p.id
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => void updatePreferences({ colorPalette: p.id })}
+                        className={`pressable flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                          selected
+                            ? 'border-accent bg-accent-soft text-ink-primary'
+                            : 'border-line bg-surface-well text-ink-secondary hover:border-line-strong hover:text-ink-primary'
+                        }`}
+                      >
+                        <span
+                          className="h-4 w-4 shrink-0 rounded-full ring-1 ring-black/20"
+                          style={{ backgroundColor: p.swatch }}
+                          aria-hidden
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold text-ink-primary">
+                            {p.name}
+                          </div>
+                          <div className="truncate text-[10px] text-ink-muted">{p.hint}</div>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </SettingsCard>
+
+              <SettingsCard
+                title="Mode"
+                description="Pick dark mode for dimly lit rooms, light mode for daytime, or follow your OS."
               >
                 <div className="grid grid-cols-3 gap-2.5">
                   {(
                     [
-                      { id: 'dark', label: 'Dark Studio', icon: Moon },
-                      { id: 'light', label: 'Light Paper', icon: Sun },
+                      { id: 'dark', label: 'Dark', icon: Moon },
+                      { id: 'light', label: 'Light', icon: Sun },
                       { id: 'system', label: 'System', icon: Monitor }
                     ] as { id: ThemePreference; label: string; icon: typeof Moon }[]
                   ).map((opt) => {

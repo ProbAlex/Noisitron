@@ -511,7 +511,7 @@ function createWindow(startHidden: boolean): void {
     minWidth: 820,
     minHeight: 580,
     autoHideMenuBar: true,
-    backgroundColor: '#121315',
+    backgroundColor: '#121218',
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -625,6 +625,15 @@ function registerIpcHandlers(): void {
       store.set('startMinimized', Boolean(patch.startMinimized))
     if (patch.theme === 'dark' || patch.theme === 'light' || patch.theme === 'system')
       store.set('theme', patch.theme)
+    if (
+      patch.colorPalette === 'purple' ||
+      patch.colorPalette === 'magic-blue' ||
+      patch.colorPalette === 'fire-red' ||
+      patch.colorPalette === 'yellow-earth' ||
+      patch.colorPalette === 'leaf-mint' ||
+      patch.colorPalette === 'orange'
+    )
+      store.set('colorPalette', patch.colorPalette)
     if (
       patch.padSize === 'compact' ||
       patch.padSize === 'comfortable' ||

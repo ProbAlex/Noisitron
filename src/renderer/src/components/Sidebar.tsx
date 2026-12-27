@@ -8,12 +8,15 @@ import {
   LayoutGrid,
   Mic,
   MicOff,
+  Moon,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
   Settings,
   ShoppingBag,
   Star,
+  Sun,
   X
 } from 'lucide-react'
 import type { Folder } from '@shared/types'
@@ -21,6 +24,7 @@ import { useSoundboardStore } from '../store/soundboard'
 import { useFolderDropTarget } from '../utils/dnd'
 import { BrandMark } from './BrandMark'
 import { formatAccelerator } from '../utils/accelerator'
+import { COLOR_PALETTES } from '../data/themes'
 
 const COLLAPSED_KEY = 'noisitron.sidebarCollapsed'
 
@@ -176,6 +180,9 @@ export function Sidebar() {
   const clipKeybind = useSoundboardStore((s) => s.clipKeybind)
   const clipStatus = useSoundboardStore((s) => s.clipStatus)
   const clipDurationSeconds = useSoundboardStore((s) => s.clipDurationSeconds)
+  const theme = useSoundboardStore((s) => s.theme)
+  const colorPalette = useSoundboardStore((s) => s.colorPalette)
+  const updatePreferences = useSoundboardStore((s) => s.updatePreferences)
 
   const setActiveView = useSoundboardStore((s) => s.setActiveView)
   const openSettings = useSoundboardStore((s) => s.openSettings)
@@ -203,6 +210,20 @@ export function Sidebar() {
   const rootFolders = folders.filter((f) => f.parentId === null)
   const favoritesCount = sounds.filter((s) => s.favorite).length
   const micActive = Boolean(micStatus?.active && !errorMessage)
+  const currentPalette = COLOR_PALETTES.find((p) => p.id === colorPalette) ?? COLOR_PALETTES[0]
+  const isLight =
+    theme === 'light' ||
+    (theme === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches)
+
+  function cyclePalette(): void {
+    const idx = COLOR_PALETTES.findIndex((p) => p.id === colorPalette)
+    const next = COLOR_PALETTES[(idx + 1) % COLOR_PALETTES.length]
+    void updatePreferences({ colorPalette: next.id })
+  }
+
+  function toggleDarkLight(): void {
+    void updatePreferences({ theme: isLight ? 'dark' : 'light' })
+  }
 
   const navItemClass = (active: boolean, highlightDrop = false) =>
     `pressable flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-colors ${
@@ -296,6 +317,16 @@ export function Sidebar() {
         </div>
 
         <div className="flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={cyclePalette}
+            title={`Theme: ${currentPalette.name} (click to switch)`}
+            aria-label={`Switch theme (current: ${currentPalette.name})`}
+            className="pressable flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-accent hover:border-line-strong"
+          >
+            <Palette className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+
           <button
             type="button"
             onClick={() => (clipEnabled && clipStatus?.active ? void saveClipNow() : openSettings('clip'))}
@@ -466,6 +497,50 @@ export function Sidebar() {
           ) : (
             rootFolders.map((folder) => <FolderTreeNode key={folder.id} folder={folder} depth={0} />)
           )}
+        </div>
+      </div>
+
+      {/* Sidebar Theme Selector */}
+      <div className="border-t border-line-subtle px-3 py-2.5">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-[11px] font-medium text-ink-muted">
+            Theme · <span className="text-ink-secondary">{currentPalette.name}</span>
+          </span>
+          <button
+            type="button"
+            onClick={toggleDarkLight}
+            title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
+            aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
+            className="pressable flex h-6 w-6 items-center justify-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+          >
+            {isLight ? (
+              <Moon className="h-3.5 w-3.5" strokeWidth={1.75} />
+            ) : (
+              <Sun className="h-3.5 w-3.5" strokeWidth={1.75} />
+            )}
+          </button>
+        </div>
+        <div className="flex items-center justify-between gap-1.5" role="radiogroup" aria-label="Color theme">
+          {COLOR_PALETTES.map((p) => {
+            const active = p.id === colorPalette
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                title={p.name}
+                aria-label={p.name}
+                onClick={() => void updatePreferences({ colorPalette: p.id })}
+                className={`pressable flex h-6 w-6 items-center justify-center rounded-full transition-transform ${
+                  active
+                    ? 'scale-110 ring-2 ring-ink-primary ring-offset-2 ring-offset-rail'
+                    : 'opacity-80 hover:scale-105 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: p.swatch }}
+              />
+            )
+          })}
         </div>
       </div>
 
