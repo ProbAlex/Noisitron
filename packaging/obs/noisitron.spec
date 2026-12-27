@@ -1,5 +1,5 @@
 Name:           noisitron
-Version:        0.6.1
+Version:        0.7.0
 Release:        1
 Summary:        Soundboard that mixes clips into a virtual mic for Discord
 
